@@ -35,7 +35,9 @@
   button:hover { border-color: var(--accent); }
   button:active, button.flash { background: var(--accent); }
   button:disabled { opacity: .4; cursor: default; }
-  button.playing { border-color: var(--ok); box-shadow: inset 0 0 0 2px var(--ok); }
+  button.playing { border-color: var(--warn); box-shadow: inset 0 0 0 2px var(--warn); background: #2e2610; }
+  button.ai-on { border-color: var(--ok); box-shadow: inset 0 0 0 2px var(--ok); background: #13301f; }
+  button.ai-on .sub, button.playing .sub { color: var(--text); }
   button.loud { border-left: 6px solid var(--loud); }
   button.missing { opacity: .4; }
   button.small { min-height: 30px; padding: 4px 10px; font-size: 13px; }
@@ -276,16 +278,22 @@ function render(s) {
   document.querySelectorAll("[data-effect]").forEach(b => b.classList.toggle("playing", playing.has(b.dataset.effect)));
   const activeIds = new Set(Object.values(M.active).map(a => a.state));
   document.querySelectorAll("[data-music]").forEach(b => b.classList.toggle("playing", activeIds.has(b.dataset.music)));
-  const poolOf = (id) => id && id.startsWith("pool:") ? id.slice(5).split("/")[0] : null;
-  const poolGenre = poolOf(cur && cur.state) || poolOf(M.pool_loading);
+  // какой жанр звучит: выбранный вручную (pool:жанр/n) или моделью (style:жанр/настроение/…) — кнопка горит
+  const genreOf = (id) => !id ? null : id.startsWith("pool:") ? id.slice(5).split("/")[0]
+    : id.startsWith("style:") ? id.slice(6).split("/")[0] : null;
+  const poolGenre = genreOf(cur && cur.state) || genreOf(M.pool_loading);
+  const byAi = cur && cur.owner !== "manual";
   document.querySelectorAll("[data-pool]").forEach(b => {
     const on = b.dataset.pool === poolGenre;
-    b.classList.toggle("playing", on);
+    b.classList.toggle("playing", on && !byAi);
+    b.classList.toggle("ai-on", on && !!byAi);
     const g = (lib.pool || []).find(x => x.genre === b.dataset.pool);
     const sub = b.querySelector(".sub");
     if (!sub || !g) return;
-    if (on && cur && poolOf(cur.state)) sub.textContent = cur.label.startsWith(g.label) ? cur.label.slice(g.label.length).trim() : cur.label;
-    else sub.textContent = g.available ? `${g.available} мелод.` : "нет записей";
+    if (on && cur) {
+      const rest = cur.label.startsWith(g.label) ? cur.label.slice(g.label.length).replace(/^[,·\s]+/, "") : cur.label;
+      sub.textContent = (byAi ? "выбрал AI · " : "вы · ") + rest;
+    } else sub.textContent = g.available ? `${g.available} мелод.` : "нет записей";
   });
   $("gen").style.display = M.generator ? "" : "none";
   $("gen").textContent = M.generator
