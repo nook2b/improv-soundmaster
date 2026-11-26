@@ -494,3 +494,20 @@ def test_neutral_music_rotates_through_pool(system, registry, clock):
         files.append(c.music.active["music"].state.file)
         c.music.set_style(other, owner="ai")  # между сценами модель выбирала другое
     assert len(set(files)) == 3 and all(f.startswith("pool/underscore/") for f in files)
+
+
+def test_new_scene_changes_neutral_even_if_neutral_is_playing(system, registry, clock):
+    """«Новая сцена», пока ещё звучит нейтральная (модель не выбрала своё): мелодия всё равно сменяется."""
+    from soundmaster.registry import MusicStyle
+
+    make, engine, mixer, journal = system
+    c = make()
+    c.music_mode, c.scene_cut_music = "AUTO", "neutral"
+    c.music_neutral = MusicStyle("underscore", "calm", "low", "slow", "piano")
+    _fake_pool(registry, "underscore")
+    assert c.start_neutral_music()
+    _wait(c.music, lambda: c.music._pool_pending is None and c.music.channel_source("music") == "file")
+    first = c.music.active["music"].state.file
+    c.new_scene(source="manual")
+    _wait(c.music, lambda: c.music._pool_pending is None and c.music.channel_source("music") == "file")
+    assert c.music.active["music"].state.file != first

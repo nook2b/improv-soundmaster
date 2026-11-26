@@ -102,7 +102,8 @@ class MusicDirector:
         state_id = state.id
         cur = self.active.get(state.channel)
         chosen = self.current(state.channel)
-        if chosen and chosen.id == state_id:
+        # смена сцены (cut) с тем же стилем — всё равно смена: из пула следующая мелодия, у генератора провал
+        if chosen and chosen.id == state_id and not cut:
             return "already_playing"
 
         # Генератор один и обслуживает только шину music; атмосфера — из файлов.
