@@ -298,3 +298,18 @@ def test_camera_records_to_file_while_analysing(tmp_path, monkeypatch):
     assert got and got[0] == (36, 64, 3) and cam.t_record_start is not None
     info = ff.probe(tmp_path / "camera.mkv")
     assert info.has_video and info.duration > 0.5
+
+
+def test_camera_zoom_filter_and_run_flags():
+    from soundmaster.app import apply_run_overrides
+    from soundmaster.media.ffmpeg import zoom_filter
+
+    assert zoom_filter(1.0) == ""
+    f = zoom_filter(1.3, 0.5, 0.6)
+    assert f.startswith("crop=iw/1.3:ih/1.3:") and f.endswith(",")
+
+    class Cfg:
+        raw = {"video": {"enabled": True}}
+
+    apply_run_overrides(Cfg, zoom=1.3, center="0.5,0.6")
+    assert Cfg.raw["video"]["zoom"] == 1.3 and Cfg.raw["video"]["center"] == [0.5, 0.6]

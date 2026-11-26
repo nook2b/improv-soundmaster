@@ -72,6 +72,7 @@ video:
   enabled: false             # живая камера в режиме run (для прогона записей не нужна)
   camera: "BRIO"             # Mac: имя/номер; Windows: полное имя, напр. "Logitech BRIO" (python -m soundmaster cameras)
   capture_size: 1280x720
+  zoom: 1.0                  # цифровое приближение (1.3 — меньше закулисья); center: [0.5, 0.5] — его центр
   record: true               # писать камеру в recordings/<дата-время>/camera.mkv (если recording.enabled) — для разбора и дообучения
   fps: 10                    # кадров в секунду для анализа (модель «монтажа» обучена на 10: люди — 5 раз в с, пиксели — 10)
   width: 640

@@ -70,7 +70,8 @@ def autonomy_kwargs(cfg: ShowConfig) -> dict[str, Any]:
 
 def apply_run_overrides(cfg: ShowConfig, *, asr: str | None = None, asr_model: str | None = None,
                         brain: str | None = None, camera: str | None = None, music: str | None = None,
-                        output: str | None = None) -> None:
+                        output: str | None = None, zoom: float | None = None,
+                        center: str | None = None) -> None:
     """Флаги командной строки поверх show.yaml — чтобы не править файл ради домашней проверки."""
     if asr:
         listen = cfg.raw.setdefault("listen", {})
@@ -79,6 +80,12 @@ def apply_run_overrides(cfg: ShowConfig, *, asr: str | None = None, asr_model: s
             listen[f"{asr}_model"] = asr_model
     if brain:
         cfg.raw.setdefault("brain", {})["provider"] = brain
+    if zoom or center:  # приближение камеры: --zoom 1.3, --center 0.5,0.6 (доли кадра)
+        video = cfg.raw.setdefault("video", {})
+        if zoom:
+            video["zoom"] = zoom
+        if center:
+            video["center"] = [float(v) for v in center.split(",")]
     if output:  # часть имени устройства вывода (python -m soundmaster devices): наушники, колонка
         cfg.raw.setdefault("output", {})["device"] = output
     if music:  # pool — только записанный пул (без Lyria и интернета для музыки); lyria — генератор
@@ -228,6 +235,8 @@ class App:
                                        int(vcfg.get("width", 640)), int(vcfg.get("height", 360)),
                                        self.listener.feed_frame, self.clock,
                                        capture_size=str(vcfg.get("capture_size", "1280x720")),
+                                       zoom=float(vcfg.get("zoom", 1.0)),
+                                       center=tuple(float(v) for v in vcfg.get("center", (0.5, 0.5))),
                                        record=(self.run_dir / "camera.mkv"
                                                if self.recorder and vcfg.get("record", True) else None))
 

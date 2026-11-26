@@ -104,8 +104,20 @@ def read_audio_blocks(path: str | Path, sample_rate: int = 16000, block: int = 1
         proc.wait()
 
 
-def _frame_args(fps: float, width: int, height: int) -> list[str]:
-    return ["-vf", f"fps={fps},scale={width}:{height}", "-pix_fmt", "rgb24", "-f", "rawvideo", "-"]
+def _frame_args(fps: float, width: int, height: int, pre: str = "") -> list[str]:
+    return ["-vf", f"{pre}fps={fps},scale={width}:{height}", "-pix_fmt", "rgb24", "-f", "rawvideo", "-"]
+
+
+def zoom_filter(zoom: float, cx: float = 0.5, cy: float = 0.5) -> str:
+    """Цифровое приближение (в режиме веб-камеры угол обзора камеры не настраивается): вырезать центр
+    кадра в zoom раз меньше, с центром (cx, cy) в долях кадра; пропорции сохраняются. "" — без приближения."""
+    if zoom <= 1.0:
+        return ""
+    w = f"iw/{zoom}"
+    h = f"ih/{zoom}"
+    x = f"min(max(iw*{cx}-{w}/2\\,0)\\,iw-{w})"
+    y = f"min(max(ih*{cy}-{h}/2\\,0)\\,ih-{h})"
+    return f"crop={w}:{h}:{x}:{y},"
 
 
 def read_video_frames(path: str | Path, fps: float = 5.0, width: int = 320) -> Iterator[tuple[float, np.ndarray]]:
@@ -163,7 +175,8 @@ class CameraReader:
     """
 
     def __init__(self, camera: str, fps: float, width: int, height: int, on_frame, clock,
-                 capture_size: str = "1280x720", capture_fps: int = 30, record: Path | None = None):
+                 capture_size: str = "1280x720", capture_fps: int = 30, record: Path | None = None,
+                 zoom: float = 1.0, center: tuple[float, float] = (0.5, 0.5)):
         self.camera = camera
         self.fps = fps
         self.width = width
@@ -175,6 +188,7 @@ class CameraReader:
         # запись камеры в файл тем же ffmpeg (вторым выходом): разбор монтажей и дообучение по своей площадке.
         # mkv — читается, даже если программа закрылась аварийно (mp4 без завершения не открыть).
         self.record = record
+        self.crop = zoom_filter(zoom, *center)  # и анализ, и запись видят одно и то же
         self.t_record_start: float | None = None
         self.error: str | None = None
         self.frame_errors = 0
@@ -187,10 +201,10 @@ class CameraReader:
 
     def start(self) -> None:
         cmd = [ffmpeg_bin(), "-v", "error", *camera_input_args(self.camera, self.capture_size, self.capture_fps),
-               *_frame_args(self.fps, self.width, self.height)]
+               *_frame_args(self.fps, self.width, self.height, self.crop)]
         if self.record is not None:
             self.record.parent.mkdir(parents=True, exist_ok=True)
-            cmd += ["-map", "0:v", "-vf", f"fps={max(10.0, self.fps)},scale=-2:720", "-c:v", "libx264",
+            cmd += ["-map", "0:v", "-vf", f"{self.crop}fps={max(10.0, self.fps)},scale=-2:720", "-c:v", "libx264",
                     "-preset", "ultrafast", "-crf", "26", "-pix_fmt", "yuv420p", "-y", str(self.record)]
             self.t_record_start = self.clock.now()
         self._proc = subprocess.Popen(cmd, stdin=subprocess.PIPE if self.record else None,

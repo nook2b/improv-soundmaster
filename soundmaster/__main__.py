@@ -32,6 +32,8 @@ def main(argv: list[str] | None = None) -> int:
     input_help = "профиль входа вместо указанного в show.yaml: mac-mic, brio-mic, recorder или путь к YAML"
     r.add_argument("--input", help=input_help)
     r.add_argument("--asr", choices=["mlx", "faster", "off"], help="распознавание (вместо listen.asr в show.yaml)")
+    r.add_argument("--zoom", type=float, help="приблизить картинку камеры, напр. 1.3 (меньше закулисья в кадре)")
+    r.add_argument("--center", help="центр приближения в долях кадра «x,y», напр. 0.5,0.6 (по умолчанию 0.5,0.5)")
     r.add_argument("--output", help="куда играть: часть имени устройства из списка devices, напр. EarPods")
     r.add_argument("--music", choices=["pool", "lyria"],
                    help="pool — музыка только из записанного пула (sounds/pool), lyria — живая генерация")
@@ -235,7 +237,8 @@ def main(argv: list[str] | None = None) -> int:
 
     app = App(args.config, null_audio=args.null_audio, no_input=args.no_input, input_profile=args.input,
               overrides={"asr": args.asr, "asr_model": args.asr_model, "brain": args.brain, "camera": args.camera,
-                                         "music": args.music, "output": args.output})
+                                         "music": args.music, "output": args.output,
+                                         "zoom": args.zoom, "center": args.center})
     host = cfg.get("panel", "host", "127.0.0.1")
     port = int(cfg.get("panel", "port", 8765))
     url = f"http://{host}:{port}"
