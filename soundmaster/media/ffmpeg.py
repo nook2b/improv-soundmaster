@@ -104,20 +104,25 @@ def read_audio_blocks(path: str | Path, sample_rate: int = 16000, block: int = 1
         proc.wait()
 
 
-def _frame_args(fps: float, width: int, height: int, pre: str = "") -> list[str]:
-    return ["-vf", f"{pre}fps={fps},scale={width}:{height}", "-pix_fmt", "rgb24", "-f", "rawvideo", "-"]
+def _frame_args(fps: float, width: int, height: int) -> list[str]:
+    return ["-vf", f"fps={fps},scale={width}:{height}", "-pix_fmt", "rgb24", "-f", "rawvideo", "-"]
 
 
-def zoom_filter(zoom: float, cx: float = 0.5, cy: float = 0.5) -> str:
-    """Цифровое приближение (в режиме веб-камеры угол обзора камеры не настраивается): вырезать центр
-    кадра в zoom раз меньше, с центром (cx, cy) в долях кадра; пропорции сохраняются. "" — без приближения."""
-    if zoom <= 1.0:
-        return ""
-    w = f"iw/{zoom}"
-    h = f"ih/{zoom}"
-    x = f"min(max(iw*{cx}-{w}/2\\,0)\\,iw-{w})"
-    y = f"min(max(ih*{cy}-{h}/2\\,0)\\,ih-{h})"
-    return f"crop={w}:{h}:{x}:{y},"
+ZOOM_RES = 2  # кадр читается вдвое крупнее: приближение вырезает часть без потери чёткости
+
+
+def crop_zoom(rgb: np.ndarray, out_w: int, out_h: int, zoom: float = 1.0,
+              cx: float = 0.5, cy: float = 0.5) -> np.ndarray:
+    """Цифровое приближение (в режиме веб-камеры угол обзора камеры не настраивается): вырезать часть кадра
+    в zoom раз меньше с центром (cx, cy) в долях кадра и привести к out_w×out_h. Пропорции сохраняются."""
+    h, w = rgb.shape[:2]
+    zoom = max(1.0, float(zoom))
+    cw, ch = max(1, int(w / zoom)), max(1, int(h / zoom))
+    x0 = min(max(int(cx * w - cw / 2), 0), w - cw)
+    y0 = min(max(int(cy * h - ch / 2), 0), h - ch)
+    ys = y0 + (np.arange(out_h) * ch) // out_h
+    xs = x0 + (np.arange(out_w) * cw) // out_w
+    return rgb[ys][:, xs]
 
 
 def read_video_frames(path: str | Path, fps: float = 5.0, width: int = 320) -> Iterator[tuple[float, np.ndarray]]:
@@ -187,8 +192,9 @@ class CameraReader:
         self.capture_fps = capture_fps
         # запись камеры в файл тем же ffmpeg (вторым выходом): разбор монтажей и дообучение по своей площадке.
         # mkv — читается, даже если программа закрылась аварийно (mp4 без завершения не открыть).
-        self.record = record
-        self.crop = zoom_filter(zoom, *center)  # и анализ, и запись видят одно и то же
+        self.record = record  # пишется весь кадр — приближение можно поменять и после
+        # приближение для анализа и окна пульта; меняется на ходу (set_view), без перезапуска камеры
+        self.zoom, self.center = max(1.0, zoom), (float(center[0]), float(center[1]))
         self.t_record_start: float | None = None
         self.error: str | None = None
         self.frame_errors = 0
@@ -201,10 +207,10 @@ class CameraReader:
 
     def start(self) -> None:
         cmd = [ffmpeg_bin(), "-v", "error", *camera_input_args(self.camera, self.capture_size, self.capture_fps),
-               *_frame_args(self.fps, self.width, self.height, self.crop)]
+               *_frame_args(self.fps, self.width * ZOOM_RES, self.height * ZOOM_RES)]
         if self.record is not None:
             self.record.parent.mkdir(parents=True, exist_ok=True)
-            cmd += ["-map", "0:v", "-vf", f"{self.crop}fps={max(10.0, self.fps)},scale=-2:720", "-c:v", "libx264",
+            cmd += ["-map", "0:v", "-vf", f"fps={max(10.0, self.fps)},scale=-2:720", "-c:v", "libx264",
                     "-preset", "ultrafast", "-crf", "26", "-pix_fmt", "yuv420p", "-y", str(self.record)]
             self.t_record_start = self.clock.now()
         self._proc = subprocess.Popen(cmd, stdin=subprocess.PIPE if self.record else None,
@@ -221,7 +227,8 @@ class CameraReader:
 
     def _run(self) -> None:
         assert self._proc and self._proc.stdout
-        size = self.width * self.height * 3
+        W, H = self.width * ZOOM_RES, self.height * ZOOM_RES
+        size = W * H * 3
         while True:
             raw = self._proc.stdout.read(size)
             if len(raw) < size:
@@ -231,10 +238,16 @@ class CameraReader:
                 self.error = f"камера остановилась: {err.strip()[:300]}"
                 return
             try:
-                self.on_frame(self.clock.now(), np.frombuffer(raw, np.uint8).reshape(self.height, self.width, 3))
+                full = np.frombuffer(raw, np.uint8).reshape(H, W, 3)
+                self.on_frame(self.clock.now(), crop_zoom(full, self.width, self.height, self.zoom, *self.center))
             except Exception as e:  # noqa: BLE001 — сбой обработки кадра не должен останавливать камеру
                 self.frame_errors += 1
                 self.error = f"обработка кадра: {type(e).__name__}: {e}"[:300]
+
+    def set_view(self, zoom: float, cx: float, cy: float) -> None:
+        """Приближение и его центр — с пульта, сразу (следующий кадр уже другой)."""
+        self.zoom = min(3.0, max(1.0, float(zoom)))
+        self.center = (min(1.0, max(0.0, float(cx))), min(1.0, max(0.0, float(cy))))
 
     def stop(self) -> None:
         if self._proc:

@@ -223,7 +223,7 @@ def test_camera_reader_survives_stderr_flood_and_frame_errors(monkeypatch):
     script = ("import sys\n"
               "for i in range(4000): sys.stderr.write('frame dropped %d\\n' % i)\n"
               "sys.stderr.flush()\n"
-              f"sys.stdout.buffer.write(bytes({w * h * 3 * 3}))\n"
+              f"sys.stdout.buffer.write(bytes({w * ff.ZOOM_RES * h * ff.ZOOM_RES * 3 * 3}))\n"
               "sys.stdout.flush()\n"
               "sys.stderr.write('конец\\n')\n")
     real_popen = ff.subprocess.Popen
@@ -300,13 +300,18 @@ def test_camera_records_to_file_while_analysing(tmp_path, monkeypatch):
     assert info.has_video and info.duration > 0.5
 
 
-def test_camera_zoom_filter_and_run_flags():
-    from soundmaster.app import apply_run_overrides
-    from soundmaster.media.ffmpeg import zoom_filter
+def test_camera_zoom_crop_and_run_flags():
+    import numpy as np
 
-    assert zoom_filter(1.0) == ""
-    f = zoom_filter(1.3, 0.5, 0.6)
-    assert f.startswith("crop=iw/1.3:ih/1.3:") and f.endswith(",")
+    from soundmaster.app import apply_run_overrides
+    from soundmaster.media.ffmpeg import crop_zoom
+
+    img = np.zeros((40, 80, 3), np.uint8)
+    img[:, 40:] = 200  # правая половина светлая
+    assert crop_zoom(img, 20, 10).shape == (10, 20, 3)
+    right = crop_zoom(img, 20, 10, zoom=2.0, cx=1.0, cy=0.5)  # приближение к правому краю
+    assert right.min() == 200
+    assert crop_zoom(img, 20, 10, zoom=1.0)[:, :10].max() == 0  # без приближения — весь кадр
 
     class Cfg:
         raw = {"video": {"enabled": True}}

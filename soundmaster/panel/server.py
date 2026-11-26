@@ -66,6 +66,8 @@ def handle_command(app: App, msg: dict[str, Any]) -> dict[str, Any] | None:
         if app.scheduler:
             app.scheduler.enabled = bool(msg["enabled"])
             app.journal.write("operator", action="brain_enabled", enabled=app.scheduler.enabled)
+    elif cmd == "camera_view":
+        return {"result": app.set_camera_view(float(msg["zoom"]), float(msg["cx"]), float(msg["cy"]))}
     elif cmd == "scene_cut_mode":
         return {"result": c.set_scene_cut_mode(str(msg["mode"]))}  # неизвестный режим → ошибка на пульт
     elif cmd == "mark":

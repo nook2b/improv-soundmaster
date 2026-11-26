@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import queue
 import threading
 import time
@@ -231,12 +232,22 @@ class App:
             rules=FastRules(self.registry), scheduler=self.scheduler, scenecut=scenecut, threaded_cut=True,
         )
         if video_on:
+            # приближение камеры: флаг --zoom / show.yaml, иначе — последнее, выставленное на пульте
+            view = {"zoom": 1.0, "center": [0.5, 0.5]}
+            try:
+                view.update(json.loads(self.camera_view_path.read_text(encoding="utf-8")))
+            except (OSError, ValueError):
+                pass
+            if "zoom" in vcfg:
+                view["zoom"] = vcfg["zoom"]
+            if "center" in vcfg:
+                view["center"] = vcfg["center"]
             self.camera = CameraReader(str(vcfg.get("camera", "0")), float(vcfg.get("fps", 5)),
                                        int(vcfg.get("width", 640)), int(vcfg.get("height", 360)),
                                        self.listener.feed_frame, self.clock,
                                        capture_size=str(vcfg.get("capture_size", "1280x720")),
-                                       zoom=float(vcfg.get("zoom", 1.0)),
-                                       center=tuple(float(v) for v in vcfg.get("center", (0.5, 0.5))),
+                                       zoom=float(view["zoom"]),
+                                       center=(float(view["center"][0]), float(view["center"][1])),
                                        record=(self.run_dir / "camera.mkv"
                                                if self.recorder and vcfg.get("record", True) else None))
 
@@ -309,6 +320,23 @@ class App:
         self.journal.write("stop")
         self.journal.close()
 
+    @property
+    def camera_view_path(self) -> Path:
+        """Последнее приближение камеры с пульта (локально, не в git)."""
+        return self.cfg.rel("camera_view.json")
+
+    def set_camera_view(self, zoom: float, cx: float, cy: float) -> dict[str, Any]:
+        if not self.camera:
+            raise ValueError("камера не включена")
+        self.camera.set_view(zoom, cx, cy)
+        view = {"zoom": round(self.camera.zoom, 2), "center": [round(v, 3) for v in self.camera.center]}
+        try:
+            self.camera_view_path.write_text(json.dumps(view), encoding="utf-8")
+        except OSError:
+            pass  # не сохранилось — работает до перезапуска
+        self.journal.write("operator", action="camera_view", **view)
+        return view
+
     def status(self) -> dict[str, Any]:
         s = self.controller.snapshot()
         s["input"] = {
@@ -340,6 +368,8 @@ class App:
             "scene_cut_error": getattr(self.listener.scenecut, "error", None) if self.listener else None,
             "scene_cut_last": self.listener.last_cut if self.listener else None,
             "camera": bool(self.camera),
+            "camera_view": {"zoom": round(self.camera.zoom, 2), "center": list(self.camera.center)}
+            if self.camera else None,
             "brain": self.scheduler.status() if self.scheduler else None,
         }
         return s

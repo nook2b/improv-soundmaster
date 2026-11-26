@@ -17,3 +17,6 @@ sounds/
 *.pt
 *.safetensors
 models/
+
+# Приближение камеры с пульта — настройка конкретной площадки
+config/camera_view.json

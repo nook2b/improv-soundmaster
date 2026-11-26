@@ -56,6 +56,10 @@
   #cam { width: 100%; max-height: 340px; border-radius: 8px; display: block; background: #000; aspect-ratio: 16 / 9; object-fit: contain; }
   #camNote { font-size: 13px; }
   #camNote.cut { color: var(--ok); } #camNote.dip { color: var(--warn); }
+  .view { display: grid; grid-template-columns: 1fr 1fr 1fr auto; gap: 8px; align-items: center; font-size: 12px; color: var(--muted); }
+  .view label { display: grid; gap: 2px; }
+  .view input[type=range] { width: 100%; }
+  @media (max-width: 700px) { .view { grid-template-columns: 1fr 1fr; } }
   /* Подсказки */
   .sugg { display: grid; gap: 6px; }
   .sugg .item { display: flex; gap: 8px; align-items: center; padding: 8px; border-radius: 10px; background: #1d2a3d; border: 1px solid var(--accent); }
@@ -122,6 +126,13 @@
         <select id="cutMode" title="Как камера меняет сцену"><option value="AUTO">сам меняет сцену</option><option value="SUGGEST">только подсказывает</option><option value="OFF">выключен</option></select></h2>
       <img id="cam" alt="кадр камеры">
       <div id="camNote" class="help">Рамки — люди, которых видит программа; жёлтая — чей проход оценивается.</div>
+      <div class="view">
+        <label>Приближение <input type="range" id="vZoom" min="1" max="2.5" step="0.05"><span id="vZoomV">1.0×</span></label>
+        <label>Влево ↔ вправо <input type="range" id="vX" min="0" max="1" step="0.01"></label>
+        <label>Вверх ↕ вниз <input type="range" id="vY" min="0" max="1" step="0.01"></label>
+        <button id="vReset" class="small">Весь кадр</button>
+      </div>
+      <div class="help">Вся сцена должна остаться в кадре: монтажник проходит от края до края. Настройка запоминается.</div>
     </section>
 
     <section class="card">
@@ -326,6 +337,8 @@ function render(s) {
   $("camPill").textContent = !L.camera ? "Камера выкл" : L.camera_error ? "Камера: сбой" : (L.scene_cut_detector === "pixel" ? "Камера · пиксели" : "Камера");
   $("camPill").className = "pill " + (!L.camera ? "" : L.camera_error || L.scene_cut_error ? "bad" : "ok");
   $("camPill").title = L.camera_error || L.scene_cut_error || "";
+  const V = L.camera_view;
+  if (V && !viewDragging) { $("vZoom").value = V.zoom; $("vX").value = V.center[0]; $("vY").value = V.center[1]; $("vZoomV").textContent = Number(V.zoom).toFixed(2) + "×"; }
   if (L.camera) {
     const c = L.scene_cut_last, names = {cut: "монтаж → новая сцена", dip: "похоже на монтаж — приглушила, проверяет", confirm: "монтаж подтверждён → новая сцена",
       reject: "не монтаж — музыка вернулась", late_cut: "монтаж → новая сцена (с опозданием)", doubt: "сменила сцену, но сомневается", none: "проход — не монтаж"};
@@ -341,10 +354,11 @@ function render(s) {
   const B = L.brain;
   if (B) {
     $("brainPill").textContent = `Модель · $${B.cost}` + (B.latency_p50 ? ` · ${B.latency_p50} с` : "") + (B.errors ? ` · ошибок ${B.errors}` : "") + (B.stopped_by_budget ? " · БЮДЖЕТ ИСЧЕРПАН" : "") + (B.enabled ? "" : " · выкл");
-    $("brainPill").title = `${B.provider}:${B.model} · запросов ${B.requests}`;
+    $("brainPill").title = `${B.provider}:${B.model} · запросов ${B.requests}` + (B.last_error ? ` · последняя ошибка: ${B.last_error}` : "");
     $("brainPill").className = "pill " + (B.stopped_by_budget || B.errors ? "warn" : (B.enabled ? "ok" : ""));
     $("brainBtn").style.display = ""; $("brainBtn").textContent = B.enabled ? "Модель: выключить" : "Модель: включить";
-    $("note").textContent = B.note ? "Модель думает, что это: " + B.note : "";
+    $("note").textContent = (B.note ? "Модель думает, что это: " + B.note : (B.enabled ? "Модель пока не поняла сцену" : "Модель выключена — включить в «Служебном»"))
+      + (B.errors && B.last_error ? ` · ОШИБКА модели: ${B.last_error}` : "");
   } else { $("brainPill").textContent = "Модель выкл"; $("brainPill").className = "pill"; $("brainBtn").style.display = "none"; $("note").textContent = ""; }
   const heard = (L.recent || []).slice().reverse().slice(0, 6);
   const hhtml = heard.length ? heard.map(r => `<div>${esc(r.text)}</div>`).join("") : `<div class="help">${L.enabled && L.asr ? "пока тихо" : "распознавание речи выключено"}</div>`;
@@ -375,8 +389,20 @@ function connect() {
   };
 }
 
+// приближение камеры: ползунки шлют настройку не чаще 8 раз в секунду
+let viewDragging = false, viewTimer = null;
+function sendView() {
+  $("vZoomV").textContent = Number($("vZoom").value).toFixed(2) + "×";
+  if (viewTimer) return;
+  viewTimer = setTimeout(() => { viewTimer = null; send({ cmd: "camera_view", zoom: +$("vZoom").value, cx: +$("vX").value, cy: +$("vY").value }); }, 120);
+}
+for (const id of ["vZoom", "vX", "vY"]) {
+  $(id).addEventListener("input", () => { viewDragging = true; sendView(); });
+  $(id).addEventListener("change", () => { sendView(); setTimeout(() => { viewDragging = false; }, 400); });
+}
+$("vReset").onclick = () => { $("vZoom").value = 1; $("vX").value = 0.5; $("vY").value = 0.5; sendView(); };
 // окно камеры: кадр раз в секунду (только когда камера включена)
-setInterval(() => { if ($("camBox").style.display !== "none") $("cam").src = "/camera.png?t=" + Date.now(); }, 1000);
+setInterval(() => { if ($("camBox").style.display !== "none" && (viewDragging || Date.now() % 1000 < 260)) $("cam").src = "/camera.png?t=" + Date.now(); }, 250);
 $("modeBtn").onclick = () => send({ cmd: "automation", enabled: !(state && state.automation) });
 $("newScene").onclick = () => { send({ cmd: "new_scene", hint: $("hint").value }); $("hint").value = ""; };
 $("stopAi").onclick = () => send({ cmd: "stop_ai" });

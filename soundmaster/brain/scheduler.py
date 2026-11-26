@@ -211,6 +211,7 @@ class BrainScheduler:
         self.latencies.append(res.latency)
         if res.error:
             self.errors += 1
+            self.last_error = str(res.error)[:200]  # на пульт: почему модель не отвечает
         self.journal.write("brain_response", request_id=rid, latency=round(res.latency, 3), actions=res.actions,
                            error=res.error, cost=round(res.cost, 6), cost_total=round(self.cost, 4),
                            input_tokens=res.usage.input_tokens, cached_tokens=res.usage.cached_tokens,
@@ -259,5 +260,6 @@ class BrainScheduler:
             "provider": self.brain.name, "model": self.brain.model, "requests": self.requests,
             "errors": self.errors, "cost": round(self.cost, 4), "budget": self.cfg.budget_usd,
             "stopped_by_budget": self.stopped_by_budget, "enabled": self.enabled, "note": self.note,
+            "last_error": getattr(self, "last_error", None),
             "latency_p50": round(lat[len(lat) // 2], 2) if lat else None,
         }
