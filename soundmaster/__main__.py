@@ -14,11 +14,36 @@
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 import webbrowser
 from pathlib import Path
 
 DEFAULT_CONFIG = Path(__file__).resolve().parent.parent / "config" / "show.yaml"
+
+
+KEY_NAMES = ("OPENAI_API_KEY", "GEMINI_API_KEY", "ELEVENLABS_API_KEY")
+
+
+def load_env_file(path: Path) -> list[str]:
+    """Ключи из локального .env в папке проекта (в git не попадает): ввести один раз, не задавать в каждом окне.
+    Перекрывает переменные окружения — чтобы старый ключ из профиля Терминала не мешал. Значения не печатаются."""
+    loaded = []
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return loaded
+    for line in lines:
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        name, value = line.split("=", 1)
+        name = name.removeprefix("export ").strip()
+        value = value.strip().strip('"').strip("'")
+        if name in KEY_NAMES and value:
+            os.environ[name] = value
+            loaded.append(name)
+    return loaded
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -273,6 +298,7 @@ def scenecut_status(sc: dict) -> str:
 
 
 def cli() -> int:
+    load_env_file(Path(__file__).resolve().parent.parent / ".env")
     try:
         return main()
     except (FileNotFoundError, ValueError, RuntimeError) as e:  # ошибки конфигурации — коротко, без трассировки

@@ -281,3 +281,18 @@ def test_panel_camera_view_png_with_people_boxes():
     raw = np.frombuffer(zlib.decompress(idat), np.uint8).reshape(36, 64 * 3 + 1)[:, 1:].reshape(36, 64, 3)
     assert raw[7, 6:20].max() > 200  # верх рамки нарисован
     assert camera_view(None) is None and len(png(np.zeros((2, 2, 3), np.uint8))) > 30
+
+
+def test_keys_loaded_from_local_env_file(tmp_path, monkeypatch):
+    """Ключ — один раз в .env проекта (не в git); перекрывает старый из окружения; чужие строки не трогает."""
+    import os
+
+    from soundmaster.__main__ import load_env_file
+
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-old")
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    (tmp_path / ".env").write_text('# ключи\nOPENAI_API_KEY="sk-new"\nexport GEMINI_API_KEY=g-1\nPATH=/x\n', encoding="utf-8")
+    assert load_env_file(tmp_path / ".env") == ["OPENAI_API_KEY", "GEMINI_API_KEY"]
+    assert os.environ["OPENAI_API_KEY"] == "sk-new" and os.environ["GEMINI_API_KEY"] == "g-1"
+    assert os.environ["PATH"] != "/x"
+    assert load_env_file(tmp_path / "нет.env") == []
