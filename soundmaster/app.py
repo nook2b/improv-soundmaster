@@ -69,7 +69,8 @@ def autonomy_kwargs(cfg: ShowConfig) -> dict[str, Any]:
 
 
 def apply_run_overrides(cfg: ShowConfig, *, asr: str | None = None, asr_model: str | None = None,
-                        brain: str | None = None, camera: str | None = None, music: str | None = None) -> None:
+                        brain: str | None = None, camera: str | None = None, music: str | None = None,
+                        output: str | None = None) -> None:
     """Флаги командной строки поверх show.yaml — чтобы не править файл ради домашней проверки."""
     if asr:
         listen = cfg.raw.setdefault("listen", {})
@@ -78,6 +79,8 @@ def apply_run_overrides(cfg: ShowConfig, *, asr: str | None = None, asr_model: s
             listen[f"{asr}_model"] = asr_model
     if brain:
         cfg.raw.setdefault("brain", {})["provider"] = brain
+    if output:  # часть имени устройства вывода (python -m soundmaster devices): наушники, колонка
+        cfg.raw.setdefault("output", {})["device"] = output
     if music:  # pool — только записанный пул (без Lyria и интернета для музыки); lyria — генератор
         m = cfg.raw.setdefault("music", {})
         m["generator_enabled"] = music == "lyria"

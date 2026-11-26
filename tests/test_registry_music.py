@@ -473,5 +473,6 @@ def test_pool_only_mode_plays_mp3_pool_without_generator(system, registry, clock
     class Cfg:
         raw = {"music": {"generator": "lyria_realtime", "generator_enabled": True}}
 
-    apply_run_overrides(Cfg, music="pool")
+    apply_run_overrides(Cfg, music="pool", output="EarPods")
     assert Cfg.raw["music"] == {"generator": "none", "generator_enabled": False}
+    assert Cfg.raw["output"] == {"device": "EarPods"}
