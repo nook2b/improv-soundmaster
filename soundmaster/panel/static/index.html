@@ -7,161 +7,170 @@
 <link rel="icon" href="data:,">
 <style>
   :root {
-    --bg: #111418; --panel: #1b2027; --line: #2c333d; --text: #e8ecf1; --muted: #8b95a3;
+    --bg: #101317; --panel: #191e25; --panel2: #20262f; --line: #2c333d; --text: #e8ecf1; --muted: #8b95a3;
     --accent: #3d8bfd; --ok: #2fbf71; --warn: #f0a020; --danger: #e5484d; --loud: #8a2be2;
   }
   * { box-sizing: border-box; }
   body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.35 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
-  header { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 10px 16px; background: var(--panel); border-bottom: 1px solid var(--line); position: sticky; top: 0; z-index: 2; }
+  /* Шапка: состояние системы одной строкой */
+  .top { position: sticky; top: 0; z-index: 3; }
+  header { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; padding: 8px 16px; background: var(--panel); border-bottom: 1px solid var(--line); }
+  header strong { font-size: 17px; margin-right: 6px; }
   header .grow { flex: 1; }
-  .pill { padding: 4px 10px; border-radius: 999px; background: var(--line); font-size: 13px; }
+  .pill { padding: 3px 9px; border-radius: 999px; background: var(--line); font-size: 12.5px; white-space: nowrap; }
   .pill.ok { background: #16432b; } .pill.bad { background: #5a1d20; } .pill.warn { background: #5a4310; }
-  main { padding: 12px 16px 40px; display: grid; gap: 18px; max-width: 1400px; }
-  h2 { margin: 0 0 8px; font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
-  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; }
-  button { font: inherit; color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px 10px; cursor: pointer; text-align: left; min-height: 56px; }
+  #scene { font-size: 15px; font-weight: 600; background: #24324a; }
+  /* Главные кнопки — всегда под рукой */
+  .bar { display: grid; grid-template-columns: 1.4fr 1fr 1fr 1fr; gap: 8px; padding: 10px 16px; background: var(--bg); border-bottom: 1px solid var(--line); }
+  @media (max-width: 760px) { .bar { grid-template-columns: 1fr 1fr; } }
+  main { padding: 12px 16px 40px; display: grid; grid-template-columns: minmax(340px, 1fr) minmax(420px, 1.35fr); gap: 16px; max-width: 1500px; }
+  @media (max-width: 1000px) { main { grid-template-columns: 1fr; } }
+  .col { display: grid; gap: 14px; align-content: start; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 12px; display: grid; gap: 8px; }
+  h2 { margin: 0; font-size: 12px; text-transform: uppercase; letter-spacing: .07em; color: var(--muted); display: flex; gap: 8px; align-items: center; }
+  h2 .grow { flex: 1; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 7px; }
+  button { font: inherit; color: var(--text); background: var(--panel2); border: 1px solid var(--line); border-radius: 10px; padding: 10px; cursor: pointer; text-align: left; min-height: 52px; }
   button:hover { border-color: var(--accent); }
   button:active, button.flash { background: var(--accent); }
+  button:disabled { opacity: .4; cursor: default; }
   button.playing { border-color: var(--ok); box-shadow: inset 0 0 0 2px var(--ok); }
   button.loud { border-left: 6px solid var(--loud); }
   button.missing { opacity: .4; }
-  button .key { float: right; font-size: 12px; color: var(--muted); border: 1px solid var(--line); border-radius: 6px; padding: 0 6px; margin-left: 6px; }
+  button.small { min-height: 30px; padding: 4px 10px; font-size: 13px; }
+  button .key { float: right; font-size: 11px; color: var(--muted); border: 1px solid var(--line); border-radius: 6px; padding: 0 5px; margin-left: 6px; }
   button .sub { display: block; font-size: 12px; color: var(--muted); margin-top: 2px; }
-  .ctl { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
-  .ctl button { min-height: 44px; }
   .danger { background: #3a1416; border-color: var(--danger); }
   .help { font-size: 12px; color: var(--muted); }
-
-  /* Режим: автопилот / ручное управление */
-  .mode { display: grid; grid-template-columns: minmax(260px, 1.3fr) 2fr; gap: 10px; align-items: stretch; }
-  #modeBtn { min-height: 84px; font-size: 20px; font-weight: 600; }
+  #modeBtn { font-size: 17px; font-weight: 600; }
   #modeBtn.auto { background: #133a26; border-color: var(--ok); }
   #modeBtn.manual { background: #4a3608; border-color: var(--warn); }
-  #modeBtn .sub { font-size: 13px; font-weight: 400; color: var(--text); opacity: .85; }
-  .mode .ctl { align-content: center; }
-  .mode input[type=text] { flex: 1; min-width: 180px; }
-  @media (max-width: 800px) { .mode { grid-template-columns: 1fr; } }
-
+  #modeBtn .sub { color: var(--text); opacity: .8; font-weight: 400; }
   /* Сейчас звучит */
-  .now { display: grid; gap: 6px; padding: 12px; border-radius: 12px; background: var(--panel); border: 1px solid var(--line); }
-  .now .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
-  .now .what { font-weight: 600; }
-  .now .row button { min-height: 32px; padding: 4px 10px; }
+  .big { font-size: 18px; font-weight: 600; }
+  .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
   .lead { padding: 2px 8px; border-radius: 999px; font-size: 12px; }
   .lead.ai { background: #16432b; } .lead.op { background: #5a4310; }
-
+  #note { font-style: italic; }
+  /* Камера */
+  #cam { width: 100%; max-height: 340px; border-radius: 8px; display: block; background: #000; aspect-ratio: 16 / 9; object-fit: contain; }
+  #camNote { font-size: 13px; }
+  #camNote.cut { color: var(--ok); } #camNote.dip { color: var(--warn); }
+  /* Подсказки */
   .sugg { display: grid; gap: 6px; }
-  .sugg .item { display: flex; gap: 8px; align-items: center; padding: 10px; border-radius: 10px; background: #1d2a3d; border: 1px solid var(--accent); }
+  .sugg .item { display: flex; gap: 8px; align-items: center; padding: 8px; border-radius: 10px; background: #1d2a3d; border: 1px solid var(--accent); }
   .sugg .item.scene_end { background: #2c1d3d; border-color: var(--loud); }
   .sugg .item .grow { flex: 1; }
+  .sugg .item button { min-height: 34px; padding: 4px 10px; }
   .sugg .empty { color: var(--muted); font-size: 13px; }
-
-  details { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; }
-  summary { cursor: pointer; color: var(--muted); font-size: 13px; text-transform: uppercase; letter-spacing: .06em; }
+  .heard { font-size: 13px; color: var(--text); display: grid; gap: 2px; max-height: 150px; overflow: auto; }
+  .heard div:not(:first-child) { color: var(--muted); }
+  details { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; grid-column: 1 / -1; }
+  summary { cursor: pointer; color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: .07em; }
   details > div { margin-top: 10px; display: grid; gap: 12px; }
   .meters { display: grid; gap: 4px; font-size: 13px; }
-  .meter { display: grid; grid-template-columns: 180px 1fr 60px; gap: 8px; align-items: center; }
-  .bar { height: 8px; background: var(--line); border-radius: 4px; overflow: hidden; }
-  .bar i { display: block; height: 100%; background: var(--ok); }
-  select { font: inherit; background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 6px; }
-  input[type=text] { font: inherit; padding: 10px; border-radius: 10px; border: 1px solid var(--line); background: var(--bg); color: var(--text); min-width: 220px; }
+  .meter { display: grid; grid-template-columns: 170px 1fr 60px; gap: 8px; align-items: center; }
+  .lvl { height: 8px; background: var(--line); border-radius: 4px; overflow: hidden; }
+  .lvl i { display: block; height: 100%; background: var(--ok); }
+  select { font: inherit; font-size: 13px; background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 6px; }
+  input[type=text] { font: inherit; padding: 8px 10px; border-radius: 10px; border: 1px solid var(--line); background: var(--bg); color: var(--text); width: 100%; }
   .log { font: 12px/1.4 ui-monospace, Menlo, monospace; color: var(--muted); white-space: pre-wrap; max-height: 140px; overflow: auto; }
   @media (max-width: 600px) { .meter { grid-template-columns: 110px 1fr 50px; } }
 </style>
 </head>
 <body>
+<!-- Шапка: всё о состоянии системы — одной строкой (зелёное — в порядке, жёлтое — внимание, красное — сбой) -->
+<div class="top">
 <header>
   <strong>Пульт</strong>
   <span class="pill" id="scene">Сцена —</span>
-  <span class="pill" id="modePill">—</span>
-  <span class="pill" id="conn">Нет связи</span>
   <span class="grow"></span>
+  <span class="pill" id="camPill">Камера —</span>
+  <span class="pill" id="listenPill">Слух —</span>
+  <span class="pill" id="brainPill">Модель —</span>
+  <span class="pill" id="feed">Вход —</span>
   <span class="pill" id="out">Выход —</span>
+  <span class="pill" id="conn">Нет связи</span>
 </header>
+
+<!-- Главные кнопки: всегда видны -->
+<div class="bar">
+  <button id="modeBtn"><span class="key">A</span><span id="modeTitle">—</span><span class="sub" id="modeSub"></span></button>
+  <button id="newScene">Новая сцена <span class="key">N</span><span class="sub">монтаж пропущен — нажмите</span></button>
+  <button id="stopAi" class="danger">Стоп AI <span class="key">X</span><span class="sub">взять управление</span></button>
+  <button id="stopAll" class="danger">Стоп всё <span class="key">Esc</span><span class="sub">тишина</span></button>
+</div>
+</div>
+
 <main>
-  <!-- 1. Кто ведёт шоу -->
-  <section class="mode">
-    <button id="modeBtn"><span class="key">A</span><span id="modeTitle">—</span><span class="sub" id="modeSub"></span></button>
-    <div class="ctl">
-      <input type="text" id="hint" placeholder="Подсказка зала (место, жанр) — необязательно">
-      <button id="newScene">Новая сцена <span class="key">N</span></button>
-      <button id="stopAi" class="danger">Стоп AI <span class="key">X</span><span class="sub">заглушить AI и взять управление</span></button>
-      <button id="stopAll" class="danger">Стоп всё <span class="key">Esc</span><span class="sub">тишина</span></button>
-    </div>
-  </section>
-
-  <!-- 2. Что звучит и кто это ведёт -->
-  <section class="now">
-    <div class="row"><span class="help">Музыка:</span> <span class="what" id="nowMusic">—</span> <span class="lead" id="musicLead"></span>
-      <button id="releaseBtn" style="display:none">Вернуть музыку AI</button></div>
-    <div class="row"><span class="help">Атмосфера:</span> <span class="what" id="nowAmb">—</span></div>
-    <div class="row help" id="note"></div>
-  </section>
-
-  <!-- Камера: что видит детектор «монтажа» (рамки людей; жёлтая — чей проход оценивается) -->
-  <section id="camBox" style="display:none">
-    <h2>Камера</h2>
-    <img id="cam" alt="кадр камеры" style="width:100%;max-width:480px;border-radius:8px;display:block">
-    <div class="help" id="camNote">Рамки — люди, которых видит программа; жёлтая — чей проход сейчас оценивается.</div>
-  </section>
-
-  <!-- 3. Подсказки AI и взведённый эффект -->
-  <section>
-    <h2>Подсказки AI</h2>
-    <div class="sugg" id="sugg"><div class="empty">Нет подсказок</div></div>
-  </section>
-  <section id="armedBox" style="display:none">
-    <h2>Взведено</h2>
-    <div class="sugg"><div class="item"><span class="grow" id="armedText"></span>
-      <button id="fireBtn">Сработать <span class="key">F</span></button>
-      <button id="disarmBtn">Снять</button></div></div>
-  </section>
-
-  <!-- 4. Музыка вручную -->
-  <section>
-    <h2>Музыка — жанры</h2>
-    <p class="help" id="poolHelp" style="margin:0 0 8px"></p>
-    <div class="grid" id="pool"></div>
-    <div class="grid" id="musicStates" style="margin-top:8px"></div>
-    <div class="ctl" style="margin-top:8px">
-      <button id="musicStop">Стоп музыка</button>
-      <button id="gen">Источник: —</button>
-    </div>
-  </section>
-
-  <!-- 5. Атмосфера места: только вручную -->
-  <section>
-    <h2>Атмосфера места — только вручную</h2>
-    <div class="grid" id="ambience"></div>
-    <div class="ctl" style="margin-top:8px"><button id="ambStop">Стоп атмосфера</button></div>
-  </section>
-
-  <!-- 6. Эффекты -->
-  <section>
-    <h2>Эффекты</h2>
-    <div class="grid" id="effects"></div>
-  </section>
-
-  <!-- 7. Служебное -->
-  <details id="service">
-    <summary>Служебное: слух, модель, «монтаж», вход, журнал</summary>
-    <div>
-      <div class="ctl">
-        <span class="pill" id="feed">Вход —</span>
-        <span class="pill" id="listenPill">Слух выключен</span>
-        <span class="pill" id="brainPill">Модель выключена</span>
-        <button id="brainBtn" style="display:none">Модель: вкл</button>
-        <label class="pill">«Монтаж» по камере:
-          <select id="cutMode"><option>OFF</option><option>SUGGEST</option><option>AUTO</option></select>
-        </label>
-        <button id="mark">Отметка события <span class="key">.</span></button>
+  <!-- Левая колонка: что происходит -->
+  <div class="col">
+    <section class="card">
+      <h2>Сейчас звучит<span class="grow"></span><span class="lead" id="musicLead"></span></h2>
+      <div class="big" id="nowMusic">—</div>
+      <div class="row help"><span>Атмосфера: <b id="nowAmb">нет</b></span></div>
+      <div class="row">
+        <button id="releaseBtn" class="small" style="display:none">Вернуть музыку AI</button>
+        <button id="musicStop" class="small">Стоп музыка</button>
+        <button id="gen" class="small" style="display:none">Источник: —</button>
       </div>
-      <div class="log" id="heard"></div>
+      <div class="help" id="note"></div>
+    </section>
+
+    <section class="card" id="camBox" style="display:none">
+      <h2>Камера · «монтаж»<span class="grow"></span>
+        <select id="cutMode" title="Как камера меняет сцену"><option value="AUTO">сам меняет сцену</option><option value="SUGGEST">только подсказывает</option><option value="OFF">выключен</option></select></h2>
+      <img id="cam" alt="кадр камеры">
+      <div id="camNote" class="help">Рамки — люди, которых видит программа; жёлтая — чей проход оценивается.</div>
+    </section>
+
+    <section class="card">
+      <h2>Слышно со сцены</h2>
+      <div class="heard" id="heard"><div class="help">—</div></div>
+    </section>
+  </div>
+
+  <!-- Правая колонка: что можно сделать -->
+  <div class="col">
+    <section class="card">
+      <h2>Подсказки AI</h2>
+      <div class="sugg" id="sugg"><div class="empty">Нет подсказок</div></div>
+      <div id="armedBox" style="display:none"><div class="sugg"><div class="item"><span class="grow" id="armedText"></span>
+        <button id="fireBtn">Сработать <span class="key">F</span></button>
+        <button id="disarmBtn">Снять</button></div></div></div>
+    </section>
+
+    <section class="card">
+      <h2>Музыка вручную<span class="grow"></span><span class="help" id="poolHelp" style="text-transform:none;letter-spacing:0"></span></h2>
+      <div class="grid" id="pool"></div>
+      <div class="grid" id="musicStates"></div>
+    </section>
+
+    <section class="card">
+      <h2>Эффекты</h2>
+      <div class="grid" id="effects"></div>
+    </section>
+
+    <section class="card">
+      <h2>Атмосфера места<span class="grow"></span><button id="ambStop" class="small">Стоп атмосфера</button></h2>
+      <div class="grid" id="ambience"></div>
+    </section>
+  </div>
+
+  <!-- Служебное -->
+  <details id="service">
+    <summary>Служебное: вход, модель, журнал, клавиши</summary>
+    <div>
+      <div class="row">
+        <button id="brainBtn" class="small" style="display:none">Модель: вкл</button>
+        <button id="mark" class="small">Отметка события <span class="key">.</span></button>
+        <input type="text" id="hint" placeholder="Подсказка модели о сцене (место, жанр) — необязательно, Enter — новая сцена" style="flex:1;min-width:240px">
+      </div>
       <div><h2>Вход</h2><div class="meters" id="meters"></div></div>
-      <div><h2>Ответы</h2><div class="log" id="log"></div></div>
+      <div><h2>Журнал</h2><div class="log" id="log"></div></div>
       <p class="help">Клавиши: <b>A</b> — автопилот/ручное, <b>N</b> — новая сцена, <b>X</b> — стоп AI, <b>Esc</b> — стоп всё,
-        цифры — эффекты, <b>E T R</b> — атмосфера; подтвердить подсказку: эффект <b>S</b>, музыка <b>M</b>, отбивка <b>B</b>,
-        взведённый эффект <b>F</b>. Пробел не используется. Клавиши работают, когда окно пульта активно.</p>
+        цифры — эффекты, <b>E T R</b> — атмосфера; принять подсказку: эффект <b>S</b>, музыка <b>M</b>, отбивка <b>B</b>,
+        взведённый эффект <b>F</b>, отметка <b>.</b>. Клавиши работают, когда окно пульта активно.</p>
     </div>
   </details>
 </main>
@@ -211,6 +220,7 @@ async function loadLibrary() {
     if (m.hotkey) keyMap[m.hotkey.toLowerCase()] = b;
   }
   if (!amb.children.length) amb.innerHTML = '<div class="help">Атмосфера не настроена</div>';
+  ms.style.display = ms.children.length ? "" : "none";
   const pool = $("pool"); pool.innerHTML = "";
   for (const g of lib.pool || []) {
     const b = button(g.label, g.available ? `${g.available} мелод.` : "нет записей", null, g.available ? "" : "missing");
@@ -220,9 +230,8 @@ async function loadLibrary() {
   }
   const missingPool = (lib.pool || []).filter(g => !g.available).length;
   $("poolHelp").textContent = (lib.pool || []).length
-    ? "Нажатие — мелодия жанра (один инструмент), повторное — следующая, переход плавный." +
-      (missingPool ? ` Нет записей у ${missingPool} жанров: python -m soundmaster make-music-pool` : "")
-    : "Пул не настроен (music_pool в registry.yaml).";
+    ? "нажатие — мелодия жанра, ещё раз — следующая; AI не перебьёт до новой сцены" + (missingPool ? ` · нет записей у ${missingPool} жанров` : "")
+    : "пул не настроен";
   if (lib.missing.length) log("Нет файлов: " + lib.missing.join(", "));
   if (lib.errors.length) log("Ошибки файлов: " + lib.errors.join("; "));
 }
@@ -230,15 +239,12 @@ async function loadLibrary() {
 function render(s) {
   state = s;
   const auto = s.automation;
-  $("scene").textContent = `Сцена ${s.scene_id}` + (s.scene_hint ? ` · ${s.scene_hint}` : "");
-  $("modePill").textContent = auto ? "Автопилот" : "Ручное управление";
-  $("modePill").className = "pill " + (auto ? "ok" : "warn");
+  const age = Math.max(0, Math.floor(s.scene_age || 0));
+  $("scene").textContent = `Сцена ${s.scene_id} · ${Math.floor(age / 60)}:${String(age % 60).padStart(2, "0")}` + (s.scene_hint ? ` · ${s.scene_hint}` : "");
   $("modeBtn").className = auto ? "auto" : "manual";
   $("modeTitle").textContent = auto ? "Автопилот" : "Ручное управление";
-  $("modeSub").textContent = auto
-    ? "AI сам ведёт музыку и меняет сцены по камере. Нажмите, чтобы взять управление."
-    : "AI ничего не включает сам — только подсказывает. Музыка и сцены — на вас. Нажмите, чтобы вернуть автопилот.";
-  $("out").textContent = `Выход ${s.output.latency_ms} мс · сбоев ${s.output.xruns}` + (s.output.limited_blocks ? ` · лимитер ${s.output.limited_blocks}` : "");
+  $("modeSub").textContent = auto ? "AI ведёт музыку и сцены · нажмите — взять управление" : "AI только подсказывает · нажмите — вернуть автопилот";
+  $("out").textContent = `Выход ${s.output.latency_ms} мс` + (s.output.xruns ? ` · сбоев ${s.output.xruns}` : "") + (s.output.limited_blocks ? ` · лимитер ${s.output.limited_blocks}` : "");
   $("out").className = "pill " + (s.output.xruns ? "warn" : "");
 
   // Сейчас звучит и кто ведёт
@@ -267,6 +273,7 @@ function render(s) {
     if (on && cur && poolOf(cur.state)) sub.textContent = cur.label.startsWith(g.label) ? cur.label.slice(g.label.length).trim() : cur.label;
     else sub.textContent = g.available ? `${g.available} мелод.` : "нет записей";
   });
+  $("gen").style.display = M.generator ? "" : "none";
   $("gen").textContent = M.generator
     ? (M.generator_enabled ? "Источник: генератор Lyria" : "Источник: только записи") + (M.generator_error ? ` · сбой: ${M.generator_error}` : "")
     : "Генератор не настроен — играют записи";
@@ -297,7 +304,8 @@ function render(s) {
       row.append(text, ok, no); box.appendChild(row);
     }
     const title = it.kind === "scene_end" ? "Отбивка" : it.kind === "music_style" ? "Музыка" : it.kind === "new_scene" ? "Новая сцена" : (names[it.target] || it.target);
-    const html = `<b>${esc(title)}</b> · ${esc(it.confidence || "")} · ${esc(it.reason)} <span class="help">(${it.ttl} с)</span>`;
+    const conf = { high: "уверенно", medium: "возможно", low: "сомнительно" }[it.confidence] || it.confidence || "";
+    const html = `<b>${esc(title)}</b>${conf ? " · " + esc(conf) : ""} · ${esc(it.reason)} <span class="help">(${it.ttl} с)</span>`;
     const text = row.querySelector(".grow");
     if (text.innerHTML !== html) text.innerHTML = html;
   }
@@ -310,28 +318,37 @@ function render(s) {
   } else ab.style.display = "none";
 
   // Служебное
-  $("feed").textContent = s.clean_actor_feed ? "Чистый звук актёров" : `Вход ${s.input.profile}: эффекты AI только подсказками`;
-  $("feed").className = "pill " + (s.clean_actor_feed ? "ok" : "warn");
+  $("feed").textContent = `Вход: ${s.input.profile}` + (s.input.error ? " · не открылся" : "");
+  $("feed").title = s.clean_actor_feed ? "Чистый звук актёров" : "Общий микрофон: эффекты AI только подсказками";
+  $("feed").className = "pill " + (s.input.error ? "bad" : (s.input.enabled ? "ok" : ""));
   const L = s.listen || {};
   $("camBox").style.display = L.camera ? "" : "none";
+  $("camPill").textContent = !L.camera ? "Камера выкл" : L.camera_error ? "Камера: сбой" : (L.scene_cut_detector === "pixel" ? "Камера · пиксели" : "Камера");
+  $("camPill").className = "pill " + (!L.camera ? "" : L.camera_error || L.scene_cut_error ? "bad" : "ok");
+  $("camPill").title = L.camera_error || L.scene_cut_error || "";
   if (L.camera) {
-    const c = L.scene_cut_last, names = {cut: "новая сцена", dip: "приглушила, проверяет", confirm: "подтвердила — новая сцена",
-      reject: "не монтаж — музыка вернулась", late_cut: "новая сцена (с опозданием)", doubt: "сменила, но сомневается", none: "не монтаж"};
-    $("camNote").textContent = c ? `Последнее решение «монтажа» (${L.scene_cut_detector || ""}): ${names[c.action] || c.action}, вероятность ${c.p}`
-      : `Детектор «монтажа»: ${L.scene_cut_detector || "—"}. Рамки — люди, которых видит программа; жёлтая — чей проход оценивается.`;
+    const c = L.scene_cut_last, names = {cut: "монтаж → новая сцена", dip: "похоже на монтаж — приглушила, проверяет", confirm: "монтаж подтверждён → новая сцена",
+      reject: "не монтаж — музыка вернулась", late_cut: "монтаж → новая сцена (с опозданием)", doubt: "сменила сцену, но сомневается", none: "проход — не монтаж"};
+    const ago = c ? Math.max(0, Math.round((s.t || 0) - c.t)) : 0;
+    $("camNote").textContent = c ? `${names[c.action] || c.action} · уверенность ${Math.round(c.p * 100)}% · ${ago} с назад`
+      : "Рамки — люди, которых видит программа; жёлтая — чей проход сейчас оценивается.";
+    $("camNote").className = c ? (["cut", "confirm", "late_cut"].includes(c.action) ? "cut" : c.action === "dip" ? "dip" : "help") : "help";
   }
   const asrState = { loading: " · загрузка модели…", error: " · ошибка" }[L.asr_state] || "";
-  $("listenPill").textContent = L.enabled ? (L.asr ? `Слух: ${L.asr}${asrState}${L.speech ? " · речь" : ""}` : "Слух: без распознавания") : "Слух выключен";
-  $("listenPill").className = "pill " + (L.error || L.camera_error ? "bad" : (L.enabled ? "ok" : ""));
-  if (L.error || L.camera_error) $("listenPill").textContent += " · " + (L.error || L.camera_error);
+  $("listenPill").textContent = L.enabled && L.asr ? `Слух${asrState}${L.speech ? " · речь" : ""}` : "Слух выкл";
+  $("listenPill").className = "pill " + (L.error ? "bad" : (L.enabled && L.asr ? (L.asr_state === "loading" ? "warn" : "ok") : ""));
+  $("listenPill").title = L.error || "";
   const B = L.brain;
   if (B) {
-    $("brainPill").textContent = `${B.provider}:${B.model} · ${B.requests} запр. · $${B.cost}` + (B.latency_p50 ? ` · ${B.latency_p50} с` : "") + (B.errors ? ` · ошибок ${B.errors}` : "") + (B.stopped_by_budget ? " · БЮДЖЕТ ИСЧЕРПАН" : "");
+    $("brainPill").textContent = `Модель · $${B.cost}` + (B.latency_p50 ? ` · ${B.latency_p50} с` : "") + (B.errors ? ` · ошибок ${B.errors}` : "") + (B.stopped_by_budget ? " · БЮДЖЕТ ИСЧЕРПАН" : "") + (B.enabled ? "" : " · выкл");
+    $("brainPill").title = `${B.provider}:${B.model} · запросов ${B.requests}`;
     $("brainPill").className = "pill " + (B.stopped_by_budget || B.errors ? "warn" : (B.enabled ? "ok" : ""));
     $("brainBtn").style.display = ""; $("brainBtn").textContent = B.enabled ? "Модель: выключить" : "Модель: включить";
     $("note").textContent = B.note ? "Модель думает, что это: " + B.note : "";
-  } else { $("brainPill").textContent = "Модель выключена"; $("brainBtn").style.display = "none"; $("note").textContent = ""; }
-  $("heard").textContent = (L.recent || []).slice().reverse().map(r => r.text).join("\n");
+  } else { $("brainPill").textContent = "Модель выкл"; $("brainPill").className = "pill"; $("brainBtn").style.display = "none"; $("note").textContent = ""; }
+  const heard = (L.recent || []).slice().reverse().slice(0, 6);
+  const hhtml = heard.length ? heard.map(r => `<div>${esc(r.text)}</div>`).join("") : `<div class="help">${L.enabled && L.asr ? "пока тихо" : "распознавание речи выключено"}</div>`;
+  if ($("heard").innerHTML !== hhtml) $("heard").innerHTML = hhtml;
   if (document.activeElement !== $("cutMode")) $("cutMode").value = s.scene_cut_mode;
 
   const m = $("meters"); m.innerHTML = "";
@@ -339,7 +356,7 @@ function render(s) {
   if (s.input.error) m.innerHTML = `<div class="help" style="color:var(--danger)">Вход не открылся: ${esc(s.input.error)}. Пульт работает, запись входа не идёт.</div>`;
   for (const [name, db] of Object.entries(s.input.levels)) {
     const pct = Math.max(0, Math.min(100, (db + 60) / 60 * 100));
-    m.insertAdjacentHTML("beforeend", `<div class="meter"><span>${esc(name)}</span><span class="bar"><i style="width:${pct}%"></i></span><span>${db} дБ</span></div>`);
+    m.insertAdjacentHTML("beforeend", `<div class="meter"><span>${esc(name)}</span><span class="lvl"><i style="width:${pct}%"></i></span><span>${db} дБ</span></div>`);
   }
 }
 

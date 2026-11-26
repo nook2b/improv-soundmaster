@@ -795,6 +795,7 @@ class Controller:
             "t": round(now, 2),
             "scene_id": self.state.scene_id,
             "scene_hint": self.state.scene_hint,
+            "scene_age": round(now - self.state.t_scene_start, 1),
             "automation": self.state.automation_enabled,
             "clean_actor_feed": self.clean_actor_feed,
             "suggestions": [s.as_dict(now) for s in self.state.suggestions.values()],
