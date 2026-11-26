@@ -13,6 +13,7 @@
 
 from __future__ import annotations
 
+import random
 from collections import OrderedDict
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, replace
@@ -203,14 +204,20 @@ class MusicDirector:
         self._prefetch(tracks[(i + 1) % len(tracks)].file)
         return result
 
-    def _pool_for(self, state: MusicState) -> PoolTrack | None:
-        """Резерв из пула для стиля: тот же жанр (лучше тот же инструмент, потом настроение)."""
+    def _pool_for(self, state: MusicState, rotate: bool = False) -> PoolTrack | None:
+        """Резерв из пула для стиля: тот же жанр (лучше тот же инструмент, потом настроение).
+        rotate — по кругу через все мелодии жанра (нейтральный фон: не одна и та же каждую сцену)."""
         if not state.id.startswith("style:"):
             return None
         style = MusicStyle.parse(state.id.removeprefix("style:"))
         tracks = self.pool_tracks(style.genre) or self.pool_tracks("underscore")
         if not tracks:
             return None
+        if rotate:
+            # первая — случайная (каждое шоу начинается по-разному), дальше — по кругу
+            i = self._pool_next.setdefault(f"rotate:{style.genre}", random.randrange(len(tracks))) % len(tracks)
+            self._pool_next[f"rotate:{style.genre}"] = i + 1
+            return tracks[i]
         for same in (lambda t: t.style.instrument == style.instrument, lambda t: t.style.mood == style.mood):
             hit = [t for t in tracks if same(t)]
             if hit:
@@ -221,7 +228,7 @@ class MusicDirector:
 
     def _fallback(self, state: MusicState, owner: str) -> str:
         """Генератор недоступен: запись из пула (id стиля сохраняется — модель не будет её «перевыбирать»)."""
-        t = self._pool_for(state)
+        t = self._pool_for(state, rotate=owner == "system")
         if t is None:
             return self._start_file(state, owner)
         st = replace(state, file=t.file, fade_in=3.0, fade_out=3.0)

@@ -476,3 +476,21 @@ def test_pool_only_mode_plays_mp3_pool_without_generator(system, registry, clock
     apply_run_overrides(Cfg, music="pool", output="EarPods")
     assert Cfg.raw["music"] == {"generator": "none", "generator_enabled": False}
     assert Cfg.raw["output"] == {"device": "EarPods"}
+
+
+def test_neutral_music_rotates_through_pool(system, registry, clock):
+    """Нейтральный фон (owner system) из пула: не одна и та же мелодия каждую сцену, а по кругу."""
+    from soundmaster.registry import MusicStyle
+
+    make, engine, mixer, journal = system
+    c = make()
+    _fake_pool(registry, "underscore")
+    neutral = MusicStyle("underscore", "calm", "low", "slow", "piano")
+    other = MusicStyle("drama", "sad", "low", "slow", "cello")
+    files = []
+    for _ in range(3):
+        c.music.set_style(neutral, owner="system")
+        _wait(c.music, lambda: c.music._pool_pending is None and c.music.channel_source("music") == "file")
+        files.append(c.music.active["music"].state.file)
+        c.music.set_style(other, owner="ai")  # между сценами модель выбирала другое
+    assert len(set(files)) == 3 and all(f.startswith("pool/underscore/") for f in files)
