@@ -21,7 +21,7 @@
   .pill.ok { background: #16432b; } .pill.bad { background: #5a1d20; } .pill.warn { background: #5a4310; }
   #scene { font-size: 15px; font-weight: 600; background: #24324a; }
   /* Главные кнопки — всегда под рукой */
-  .bar { display: grid; grid-template-columns: 1.4fr 1fr 1fr 1fr; gap: 8px; padding: 10px 16px; background: var(--bg); border-bottom: 1px solid var(--line); }
+  .bar { display: grid; grid-template-columns: 1.4fr 1fr 1fr 1fr 1fr; gap: 8px; padding: 10px 16px; background: var(--bg); border-bottom: 1px solid var(--line); }
   @media (max-width: 760px) { .bar { grid-template-columns: 1fr 1fr; } }
   main { padding: 12px 16px 40px; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.35fr); gap: 16px; max-width: 1500px; }
   @media (max-width: 1000px) { main { grid-template-columns: 1fr; } }
@@ -102,6 +102,7 @@
 <div class="bar">
   <button id="modeBtn"><span class="key">A</span><span id="modeTitle">—</span><span class="sub" id="modeSub"></span></button>
   <button id="newScene">Новая сцена <span class="key">N</span><span class="sub">монтаж пропущен — нажмите</span></button>
+  <button id="undoCut" disabled>Зря сменила <span class="key">Z</span><span class="sub">камера ошиблась — вернуть музыку</span></button>
   <button id="stopAi" class="danger">Стоп AI <span class="key">X</span><span class="sub">взять управление</span></button>
   <button id="stopAll" class="danger">Стоп всё <span class="key">Esc</span><span class="sub">тишина</span></button>
 </div>
@@ -180,7 +181,7 @@
       </div>
       <div><h2>Вход</h2><div class="meters" id="meters"></div></div>
       <div><h2>Журнал</h2><div class="log" id="log"></div></div>
-      <p class="help">Клавиши: <b>A</b> — автопилот/ручное, <b>N</b> — новая сцена, <b>X</b> — стоп AI, <b>Esc</b> — стоп всё,
+      <p class="help">Клавиши: <b>A</b> — автопилот/ручное, <b>N</b> — новая сцена, <b>Z</b> — зря сменила (камера ошиблась), <b>X</b> — стоп AI, <b>Esc</b> — стоп всё,
         цифры — эффекты, <b>E T R</b> — атмосфера; принять подсказку: эффект <b>S</b>, музыка <b>M</b>, отбивка <b>B</b>,
         взведённый эффект <b>F</b>, отметка <b>.</b>. Клавиши работают, когда окно пульта активно.</p>
     </div>
@@ -254,6 +255,7 @@ function render(s) {
   const age = Math.max(0, Math.floor(s.scene_age || 0));
   $("scene").textContent = `Сцена ${s.scene_id} · ${Math.floor(age / 60)}:${String(age % 60).padStart(2, "0")}` + (s.scene_hint ? ` · ${s.scene_hint}` : "");
   $("modeBtn").className = auto ? "auto" : "manual";
+  $("undoCut").disabled = !s.can_undo_cut;
   $("modeTitle").textContent = auto ? "Автопилот" : "Ручное управление";
   $("modeSub").textContent = auto ? "AI ведёт музыку и сцены · нажмите — взять управление" : "AI только подсказывает · нажмите — вернуть автопилот";
   $("out").textContent = `Выход ${s.output.latency_ms} мс` + (s.output.xruns ? ` · сбоев ${s.output.xruns}` : "") + (s.output.limited_blocks ? ` · лимитер ${s.output.limited_blocks}` : "");
@@ -407,6 +409,7 @@ setInterval(() => { if ($("camBox").style.display !== "none" && (viewDragging ||
 $("modeBtn").onclick = () => send({ cmd: "automation", enabled: !(state && state.automation) });
 $("newScene").onclick = () => { send({ cmd: "new_scene", hint: $("hint").value }); $("hint").value = ""; };
 $("stopAi").onclick = () => send({ cmd: "stop_ai" });
+$("undoCut").onclick = () => { flash($("undoCut")); send({ cmd: "undo_scene_cut" }); };
 $("stopAll").onclick = () => send({ cmd: "stop_all" });
 $("releaseBtn").onclick = () => send({ cmd: "release_music" });
 $("musicStop").onclick = () => send({ cmd: "stop_channel", channel: "music" });
@@ -439,6 +442,7 @@ document.addEventListener("keydown", (ev) => {
   const k = keyOf(ev);
   const actions = {
     escape: () => $("stopAll").click(), x: () => $("stopAi").click(), n: () => $("newScene").click(),
+    z: () => $("undoCut").click(),
     a: () => $("modeBtn").click(), ".": () => $("mark").click(), f: () => $("fireBtn").click(),
     s: () => send({ cmd: "confirm_kind", kind: "effect" }),
     m: () => send({ cmd: "confirm_kind", kind: "music" }),

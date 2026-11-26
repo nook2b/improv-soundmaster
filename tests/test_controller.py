@@ -579,3 +579,20 @@ def test_scene_cut_dip_respects_mode_and_stop_ai(system, clock):
     assert c.scene_cut_dip("people:dip", 0.55).result == "dipped"
     c.set_automation(False)  # «Стоп AI»: музыку ведёт человек — приглушение снимается
     assert not c.music.dipped
+
+
+def test_undo_false_scene_cut_restores_music_and_marks_journal(system, clock):
+    """«Зря сменила»: камера сменила сцену без монтажа — прежняя музыка возвращается, в журнале отметка."""
+    make, engine, mixer, journal = system
+    c = neutral_auto(system)
+    style(c, NOIR, clock)
+    clock.advance(c.scene_cut_cooldown + 1)
+    assert c.scene_cut("people:cut", 0.8).result == "started"
+    assert c.music.current("music").id.startswith("style:underscore")
+    assert c.snapshot()["can_undo_cut"]
+    assert c.undo_scene_cut().result == "confirmed"
+    assert c.music.current("music").id == f"style:{NOIR.id}"
+    assert any(r.get("action") == "false_cut" for r in journal.records)
+    assert c.undo_scene_cut().blocked_by == "nothing_to_undo"  # второй раз — нечего
+    c.new_scene(source="manual")  # ручная «Новая сцена» не отменяется
+    assert not c.snapshot()["can_undo_cut"]

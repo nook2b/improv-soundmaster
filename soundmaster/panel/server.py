@@ -44,6 +44,9 @@ def handle_command(app: App, msg: dict[str, Any]) -> dict[str, Any] | None:
             return {"result": d.result, "blocked_by": d.blocked_by}
     elif cmd == "dismiss":
         c.dismiss(int(msg["id"]))
+    elif cmd == "undo_scene_cut":
+        d = c.undo_scene_cut()
+        return {"result": d.result, "blocked_by": d.blocked_by}
     elif cmd == "new_scene":
         c.new_scene(msg.get("hint", ""), keep_music=bool(msg.get("keep_music", False)))
     elif cmd == "automation":

@@ -135,6 +135,7 @@ class Controller:
         self.new_scene_listeners: list = []  # вызываются с (scene_id, source) — например, сброс контекста AI
         self._ids = itertools.count(1)
         self.state.t_scene_start = clock.now()
+        self._before_cut: dict | None = None  # что звучало до смены сцены по камере — для «Зря сменила»
 
     # ---- вспомогательное ---------------------------------------------------------------
     def set_scene_cut_mode(self, mode: str) -> str:
@@ -276,7 +277,18 @@ class Controller:
             self.scene_end_pause_until = now + float(self.limits.scene_end["pause_after_dismiss"])
         return self._log(Decision("dismissed", s.target, suggestion_id=s.id), "manual", "dismiss")
 
+    UNDO_CUT_WINDOW = 90.0  # с: столько после автоматической смены сцены её можно отменить («Зря сменила»)
+
     def new_scene(self, hint: str = "", keep_music: bool = False, source: str = "manual") -> int:
+        if source != "manual":
+            # смена сцены по камере — запоминаем, что звучало, чтобы «Зря сменила» вернула это
+            cur = self.music.current("music")
+            self._before_cut = {"t": self.clock.now(), "scene_id": self.state.scene_id, "source": source,
+                                "state": cur, "owner": (self.music.active.get("music").owner
+                                                        if self.music.active.get("music") else None),
+                                "music_t_set": self.music_t_set, "music_picks": self.music_picks}
+        else:
+            self._before_cut = None
         self.state.scene_id += 1
         self.state.scene_hint = hint
         self.state.t_scene_start = self.clock.now()
@@ -303,6 +315,22 @@ class Controller:
         for cb in self.new_scene_listeners:
             cb(self.state.scene_id, source)
         return self.state.scene_id
+
+    def undo_scene_cut(self) -> Decision:
+        """«Зря сменила»: камера сменила сцену, а монтажа не было. Возвращает прежнюю музыку и пишет отметку
+        в журнал (по ней ложные срабатывания разбираются и модель дообучается). Номер сцены остаётся."""
+        b = self._before_cut
+        now = self.clock.now()
+        if not b or now - b["t"] > self.UNDO_CUT_WINDOW:
+            return self._log(Decision("blocked", "new_scene", "nothing_to_undo"), "manual", "undo_scene_cut")
+        self._before_cut = None
+        self.journal.write("operator", action="false_cut", scene_id=self.state.scene_id, cut_t=round(b["t"], 3),
+                           cut_source=b["source"], seconds_after=round(now - b["t"], 1))
+        self.music.release_dip()
+        if b["state"] is not None:
+            self.music.play_state(b["state"], owner=b["owner"] or "ai")
+            self.music_t_set, self.music_picks = b["music_t_set"], b["music_picks"]
+        return self._log(Decision("confirmed", "undo_scene_cut"), "manual", "undo_scene_cut")
 
     def start_neutral_music(self, cut: bool = False) -> bool:
         """Нейтральная музыка, пока модель не поняла сцену: в начале шоу и после «монтажа» (cut).
@@ -796,6 +824,7 @@ class Controller:
             "scene_id": self.state.scene_id,
             "scene_hint": self.state.scene_hint,
             "scene_age": round(now - self.state.t_scene_start, 1),
+            "can_undo_cut": self._before_cut is not None and now - self._before_cut["t"] <= self.UNDO_CUT_WINDOW,
             "automation": self.state.automation_enabled,
             "clean_actor_feed": self.clean_actor_feed,
             "suggestions": [s.as_dict(now) for s in self.state.suggestions.values()],
