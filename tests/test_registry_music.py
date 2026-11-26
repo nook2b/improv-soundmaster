@@ -446,3 +446,32 @@ def test_pool_spec_extra_and_genre_beat(tmp_path):
     assert club["config"]["bpm"] == 100 and club["config"]["mute_drums"] is False  # жанр сильнее общих правил
     assert any(x["text"] == "synth with soft kick" for x in club["prompts"])
     assert not any("no percussion" in x["text"] for x in club["prompts"])
+
+
+def test_pool_only_mode_plays_mp3_pool_without_generator(system, registry, clock):
+    """`run --music pool`: без генератора AI-музыка играет из пула; пул из архива — .mp3 с теми же именами."""
+    import soundfile
+
+    from soundmaster.app import apply_run_overrides
+    from soundmaster.registry import MusicStyle
+
+    make, engine, mixer, journal = system
+    c = make()
+    c.music_mode = "AUTO"
+    for t in registry.pool["folk"]:
+        path = (registry.sounds_dir / t.file).with_suffix(".mp3")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        soundfile.write(str(path), np.full((SR, 2), 0.05, np.float32), SR, format="MP3")
+    c.music.set_generator_enabled(False)
+    style = MusicStyle("folk", "happy", "medium", "medium", "balalaika")
+    d = c.ai_music_style(style, scene_id=c.state.scene_id, connection_id=c.state.connection_id,
+                         t_input_ref=clock.now())
+    assert d.result == "started"
+    _wait(c.music, lambda: c.music.channel_source("music") == "file")
+    assert c.music.active["music"].state.file == "pool/folk/2-balalaika.mp3"
+
+    class Cfg:
+        raw = {"music": {"generator": "lyria_realtime", "generator_enabled": True}}
+
+    apply_run_overrides(Cfg, music="pool")
+    assert Cfg.raw["music"] == {"generator": "none", "generator_enabled": False}

@@ -16,6 +16,7 @@ from __future__ import annotations
 from collections import OrderedDict
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, replace
+from pathlib import Path
 
 import numpy as np
 
@@ -171,8 +172,15 @@ class MusicDirector:
 
     # ---- пул записанных мелодий -----------------------------------------------------------
     def pool_tracks(self, genre: str) -> list[PoolTrack]:
-        """Записанные мелодии жанра, у которых есть файл."""
-        return [t for t in self.registry.pool.get(genre, []) if (self.registry.sounds_dir / t.file).exists()]
+        """Записанные мелодии жанра, у которых есть файл: .flac (make-music-pool) или .mp3 с тем же именем
+        (архив пула со страницы прослушки)."""
+        out = []
+        for t in self.registry.pool.get(genre, []):
+            if (self.registry.sounds_dir / t.file).exists():
+                out.append(t)
+            elif (self.registry.sounds_dir / t.file).with_suffix(".mp3").exists():
+                out.append(replace(t, file=str(Path(t.file).with_suffix(".mp3"))))
+        return out
 
     def pool_state(self, t: PoolTrack, of: int) -> MusicState:
         v = self.registry.vocabulary

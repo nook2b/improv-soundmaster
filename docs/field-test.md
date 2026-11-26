@@ -8,27 +8,31 @@
 
 ## Дома, заранее (с интернетом, ~40 минут)
 
-1. Обновить программу (Терминал, папка проекта):
+1. Обновить программу (Терминал, папка проекта). Нужен Python 3.11+ — системный `python3` на Mac старый
+   (pip 21 не ставит проект: «setup.py not found»), поэтому окружение — заново на Python 3.12:
    ```bash
-   cd improv-soundmaster
-   source .venv/bin/activate
+   brew install python@3.12 ffmpeg        # на вопрос [y/n] — y
+   cd ~/improv-soundmaster
    git pull
-   pip install -e ".[files,asr-mac,lyria,learn,dev]"
-   brew install ffmpeg
+   rm -rf .venv
+   python3.12 -m venv .venv
+   source .venv/bin/activate
+   pip install --upgrade pip
+   pip install -e ".[files,asr-mac,learn,dev]"
    ```
-2. Ключи — только в Терминале, не в файлы:
+   Пул мелодий распаковать в `sounds/` (получится `sounds/pool/<жанр>/…mp3`).
+2. Ключ «мозга» — только в Терминале, не в файлы (platform.openai.com → API keys; нужна оплата картой,
+   час шоу ≈ $0,5):
    ```bash
    export OPENAI_API_KEY="..."
-   export GEMINI_API_KEY="..."
    ```
-   **Проверить баланс Gemini** (aistudio.google.com → Billing). При нулевом предоплаченном балансе
-   Lyria RealTime не работает, хотя сама она бесплатная.
+   Музыка на тренировке — из пула (`--music pool`), Lyria и ключ Gemini не нужны.
 3. `python -m soundmaster check`. В строке «Монтаж» не должно быть «Нет ultralytics».
 4. Подключить Insta360 по USB, на экране камеры выбрать **Webcam**. Затем `python -m soundmaster cameras`
    и записать точное имя камеры.
 5. Домашний прогон (первый раз программа скачает Whisper ~1,5 ГБ и YOLO-pose ~20 МБ):
    ```bash
-   python -m soundmaster run --input mac-mic --camera "ИМЯ КАМЕРЫ" --asr mlx --brain openai
+   python -m soundmaster run --input mac-mic --camera "ИМЯ КАМЕРЫ" --asr mlx --brain openai --music pool
    ```
    - На пульте должны появляться распознанные фразы.
    - Пройди быстро поперёк кадра: должна смениться сцена, музыка провалится и вернётся.
@@ -55,7 +59,7 @@
 2. Подключить всё. Найти рекордер: `python -m soundmaster devices` (имя вписать в `config/inputs/recorder.yaml`,
    поле `device`). Запуск:
    ```bash
-   python -m soundmaster run --input recorder --camera "ИМЯ КАМЕРЫ" --asr mlx --brain openai
+   python -m soundmaster run --input recorder --camera "ИМЯ КАМЕРЫ" --asr mlx --brain openai --music pool
    ```
    Без рекордера — `--input mac-mic`.
 3. Колонку сделать негромкой: музыка под речь.
