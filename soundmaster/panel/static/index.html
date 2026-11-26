@@ -23,9 +23,10 @@
   /* Главные кнопки — всегда под рукой */
   .bar { display: grid; grid-template-columns: 1.4fr 1fr 1fr 1fr; gap: 8px; padding: 10px 16px; background: var(--bg); border-bottom: 1px solid var(--line); }
   @media (max-width: 760px) { .bar { grid-template-columns: 1fr 1fr; } }
-  main { padding: 12px 16px 40px; display: grid; grid-template-columns: minmax(340px, 1fr) minmax(420px, 1.35fr); gap: 16px; max-width: 1500px; }
+  main { padding: 12px 16px 40px; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.35fr); gap: 16px; max-width: 1500px; }
   @media (max-width: 1000px) { main { grid-template-columns: 1fr; } }
-  .col { display: grid; gap: 14px; align-content: start; }
+  .col { display: grid; gap: 14px; align-content: start; min-width: 0; }
+  .card { min-width: 0; overflow-wrap: anywhere; }
   .card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 12px; display: grid; gap: 8px; }
   h2 { margin: 0; font-size: 12px; text-transform: uppercase; letter-spacing: .07em; color: var(--muted); display: flex; gap: 8px; align-items: center; }
   h2 .grow { flex: 1; }
@@ -358,7 +359,7 @@ function render(s) {
     $("brainPill").className = "pill " + (B.stopped_by_budget || B.errors ? "warn" : (B.enabled ? "ok" : ""));
     $("brainBtn").style.display = ""; $("brainBtn").textContent = B.enabled ? "Модель: выключить" : "Модель: включить";
     $("note").textContent = (B.note ? "Модель думает, что это: " + B.note : (B.enabled ? "Модель пока не поняла сцену" : "Модель выключена — включить в «Служебном»"))
-      + (B.errors && B.last_error ? ` · ОШИБКА модели: ${B.last_error}` : "");
+      + (B.errors && B.last_error ? ` · ОШИБКА модели: ${B.last_error.replace(/sk-[^\s"',}]*/g, "sk-…").slice(0, 160)}` : "");
   } else { $("brainPill").textContent = "Модель выкл"; $("brainPill").className = "pill"; $("brainBtn").style.display = "none"; $("note").textContent = ""; }
   const heard = (L.recent || []).slice().reverse().slice(0, 6);
   const hhtml = heard.length ? heard.map(r => `<div>${esc(r.text)}</div>`).join("") : `<div class="help">${L.enabled && L.asr ? "пока тихо" : "распознавание речи выключено"}</div>`;
