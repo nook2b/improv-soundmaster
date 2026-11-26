@@ -219,7 +219,9 @@ class App:
             self.camera = CameraReader(str(vcfg.get("camera", "0")), float(vcfg.get("fps", 5)),
                                        int(vcfg.get("width", 640)), int(vcfg.get("height", 360)),
                                        self.listener.feed_frame, self.clock,
-                                       capture_size=str(vcfg.get("capture_size", "1280x720")))
+                                       capture_size=str(vcfg.get("capture_size", "1280x720")),
+                                       record=(self.run_dir / "camera.mkv"
+                                               if self.recorder and vcfg.get("record", True) else None))
 
     def attach_loop(self, loop) -> list:
         """Запуск слуха внутри asyncio-цикла пульта. Возвращает фоновые задачи."""
@@ -233,6 +235,9 @@ class App:
                     self.camera.start()
                 except Exception as e:  # noqa: BLE001
                     self.camera.error = f"{type(e).__name__}: {e}"
+                if self.camera.record is not None:
+                    # момент начала записи камеры на часах журнала — чтобы сопоставить видео и решения
+                    self.journal.write("camera_record", file=self.camera.record.name, t=self.camera.t_record_start)
         if self.scheduler:
             tasks.append(loop.create_task(self.scheduler.run()))
         self.journal.write("listen", asr=self.listener.asr_worker.asr.name

@@ -163,7 +163,7 @@ class CameraReader:
     """
 
     def __init__(self, camera: str, fps: float, width: int, height: int, on_frame, clock,
-                 capture_size: str = "1280x720", capture_fps: int = 30):
+                 capture_size: str = "1280x720", capture_fps: int = 30, record: Path | None = None):
         self.camera = camera
         self.fps = fps
         self.width = width
@@ -172,6 +172,10 @@ class CameraReader:
         self.clock = clock
         self.capture_size = capture_size
         self.capture_fps = capture_fps
+        # запись камеры в файл тем же ffmpeg (вторым выходом): разбор монтажей и дообучение по своей площадке.
+        # mkv — читается, даже если программа закрылась аварийно (mp4 без завершения не открыть).
+        self.record = record
+        self.t_record_start: float | None = None
         self.error: str | None = None
         self.frame_errors = 0
         self._proc: subprocess.Popen | None = None
@@ -184,7 +188,13 @@ class CameraReader:
     def start(self) -> None:
         cmd = [ffmpeg_bin(), "-v", "error", *camera_input_args(self.camera, self.capture_size, self.capture_fps),
                *_frame_args(self.fps, self.width, self.height)]
-        self._proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        if self.record is not None:
+            self.record.parent.mkdir(parents=True, exist_ok=True)
+            cmd += ["-map", "0:v", "-vf", f"fps={max(10.0, self.fps)},scale=-2:720", "-c:v", "libx264",
+                    "-preset", "ultrafast", "-crf", "26", "-pix_fmt", "yuv420p", "-y", str(self.record)]
+            self.t_record_start = self.clock.now()
+        self._proc = subprocess.Popen(cmd, stdin=subprocess.PIPE if self.record else None,
+                                      stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         self._err_thread = threading.Thread(target=self._drain_stderr, name="camera-stderr", daemon=True)
         self._err_thread.start()
         self._thread = threading.Thread(target=self._run, name="camera", daemon=True)
@@ -214,5 +224,13 @@ class CameraReader:
 
     def stop(self) -> None:
         if self._proc:
-            self._proc.kill()
+            if self.record is not None and self._proc.poll() is None and self._proc.stdin:
+                try:  # «q» — ffmpeg сам закроет файл записи
+                    self._proc.stdin.write(b"q")
+                    self._proc.stdin.flush()
+                    self._proc.wait(timeout=5)
+                except (OSError, subprocess.TimeoutExpired):
+                    pass
+            if self._proc.poll() is None:
+                self._proc.kill()
             self._proc.wait()

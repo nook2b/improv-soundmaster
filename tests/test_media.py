@@ -1,3 +1,4 @@
+import pytest
 import numpy as np
 
 from soundmaster.clock import FakeClock
@@ -272,3 +273,28 @@ def test_asr_worker_busy_until_processed():
         _time.sleep(0.02)
     assert not w.busy and [t.text for t in got] == ["текст"]
     w.stop()
+
+
+def test_camera_records_to_file_while_analysing(tmp_path, monkeypatch):
+    """Камера на шоу: кадры идут в анализ и одновременно пишутся в camera.mkv (разбор и дообучение)."""
+    import shutil
+    import time
+
+    if shutil.which("ffmpeg") is None:
+        pytest.skip("нет ffmpeg")
+    from soundmaster.clock import Clock
+    from soundmaster.media import ffmpeg as ff
+
+    monkeypatch.setattr(ff, "camera_input_args", lambda cam, size, fps: [
+        "-re", "-f", "lavfi", "-i", f"testsrc=size={size}:rate={fps}"])
+    got = []
+    cam = ff.CameraReader("0", 10, 64, 36, lambda t, rgb: got.append(rgb.shape), Clock(),
+                          capture_size="320x240", capture_fps=25, record=tmp_path / "camera.mkv")
+    cam.start()
+    deadline = time.monotonic() + 10
+    while len(got) < 15 and time.monotonic() < deadline:
+        time.sleep(0.1)
+    cam.stop()
+    assert got and got[0] == (36, 64, 3) and cam.t_record_start is not None
+    info = ff.probe(tmp_path / "camera.mkv")
+    assert info.has_video and info.duration > 0.5
