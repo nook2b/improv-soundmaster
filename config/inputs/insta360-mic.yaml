@@ -1,0 +1,12 @@
+# Микрофоны камеры Insta360 Ace Pro 2 (стерео, по USB в режиме веб-камеры).
+# Запуск: python -m soundmaster run --input insta360-mic
+# Камера стоит у сцены: картинка и звук с одного устройства (как рекордер — слышит и зал, и колонки).
+name: insta360-mic
+device: "Insta360"      # подстрока имени из python -m soundmaster devices
+sample_rate: 48000
+channels:
+  - { channel: 1, role: stage_mix, name: "Insta360 L" }
+  - { channel: 2, role: stage_mix, name: "Insta360 R" }
+notes: >
+  Как и рекордер, слышит всё: актёров, зал и колонки. Если устройство не открывается в стерео,
+  оставьте только первый канал.
