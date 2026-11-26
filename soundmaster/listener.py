@@ -67,6 +67,8 @@ class Listener:
                            if isinstance(scenecut, PeopleCutDetector) and threaded_cut else None)
         self.synchronous = synchronous  # прогон «быстрее реального времени»: всё в одном потоке
         self.recent: list[dict[str, Any]] = []  # последние реплики для пульта
+        self.last_frame: tuple[float, np.ndarray] | None = None  # для окна камеры на пульте
+        self.last_cut: dict[str, Any] | None = None  # последнее решение модели «монтажа» — для пульта
         self.utterances = 0
         if asr_worker:
             asr_worker.on_transcript = self._from_asr_thread
@@ -130,6 +132,7 @@ class Listener:
 
     # ---- кадры -------------------------------------------------------------------------
     def feed_frame(self, t: float, rgb: np.ndarray) -> None:
+        self.last_frame = (t, rgb)
         if self.scheduler:
             self.scheduler.on_frame(t, rgb)
         if self.cut_worker:
@@ -147,6 +150,7 @@ class Listener:
         """Решения модели «монтажа» → контроллер (режим OFF/SUGGEST/AUTO и кулдаун проверяет он)."""
         det = self.scenecut
         for ev in evs:
+            self.last_cut = {"t": round(ev.t, 1), "action": ev.action, "stage": ev.stage, "p": round(ev.p, 2)}
             self.journal.write("scene_cut_detected", detector=getattr(det, "kind", "people"), action=ev.action,
                                stage=ev.stage, t=round(ev.t, 3), t_start=round(ev.t_start, 3),
                                t_end=round(ev.t_end, 3), p=round(ev.p, 3),

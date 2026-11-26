@@ -98,6 +98,13 @@
     <div class="row help" id="note"></div>
   </section>
 
+  <!-- Камера: что видит детектор «монтажа» (рамки людей; жёлтая — чей проход оценивается) -->
+  <section id="camBox" style="display:none">
+    <h2>Камера</h2>
+    <img id="cam" alt="кадр камеры" style="width:100%;max-width:480px;border-radius:8px;display:block">
+    <div class="help" id="camNote">Рамки — люди, которых видит программа; жёлтая — чей проход сейчас оценивается.</div>
+  </section>
+
   <!-- 3. Подсказки AI и взведённый эффект -->
   <section>
     <h2>Подсказки AI</h2>
@@ -306,6 +313,13 @@ function render(s) {
   $("feed").textContent = s.clean_actor_feed ? "Чистый звук актёров" : `Вход ${s.input.profile}: эффекты AI только подсказками`;
   $("feed").className = "pill " + (s.clean_actor_feed ? "ok" : "warn");
   const L = s.listen || {};
+  $("camBox").style.display = L.camera ? "" : "none";
+  if (L.camera) {
+    const c = L.scene_cut_last, names = {cut: "новая сцена", dip: "приглушила, проверяет", confirm: "подтвердила — новая сцена",
+      reject: "не монтаж — музыка вернулась", late_cut: "новая сцена (с опозданием)", doubt: "сменила, но сомневается", none: "не монтаж"};
+    $("camNote").textContent = c ? `Последнее решение «монтажа» (${L.scene_cut_detector || ""}): ${names[c.action] || c.action}, вероятность ${c.p}`
+      : `Детектор «монтажа»: ${L.scene_cut_detector || "—"}. Рамки — люди, которых видит программа; жёлтая — чей проход оценивается.`;
+  }
   const asrState = { loading: " · загрузка модели…", error: " · ошибка" }[L.asr_state] || "";
   $("listenPill").textContent = L.enabled ? (L.asr ? `Слух: ${L.asr}${asrState}${L.speech ? " · речь" : ""}` : "Слух: без распознавания") : "Слух выключен";
   $("listenPill").className = "pill " + (L.error || L.camera_error ? "bad" : (L.enabled ? "ok" : ""));
@@ -344,6 +358,8 @@ function connect() {
   };
 }
 
+// окно камеры: кадр раз в секунду (только когда камера включена)
+setInterval(() => { if ($("camBox").style.display !== "none") $("cam").src = "/camera.png?t=" + Date.now(); }, 1000);
 $("modeBtn").onclick = () => send({ cmd: "automation", enabled: !(state && state.automation) });
 $("newScene").onclick = () => { send({ cmd: "new_scene", hint: $("hint").value }); $("hint").value = ""; };
 $("stopAi").onclick = () => send({ cmd: "stop_ai" });

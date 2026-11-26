@@ -254,3 +254,30 @@ def test_panel_ticker_survives_dead_and_slow_clients(tmp_path, monkeypatch):
         asyncio.run(main())
     finally:
         app.stop()
+
+
+def test_panel_camera_view_png_with_people_boxes():
+    """Окно камеры на пульте: последний кадр PNG, поверх — рамки людей детектора «монтажа»."""
+    import struct
+    import zlib
+
+    import numpy as np
+
+    from soundmaster.panel.camview import camera_view, png
+
+    class Det:
+        log = [(1.0, {3: (0.1, 0.2, 0.3, 0.9)})]
+        passes = type("P", (), {"pending": []})()
+
+    class Lis:
+        last_frame = (1.0, np.zeros((36, 64, 3), np.uint8))
+        scenecut = Det()
+
+    data = camera_view(Lis())
+    assert data[:8] == b"\x89PNG\r\n\x1a\n"
+    w, h = struct.unpack(">II", data[16:24])
+    assert (w, h) == (64, 36)
+    idat = data[data.index(b"IDAT") + 4:data.index(b"IEND") - 8]
+    raw = np.frombuffer(zlib.decompress(idat), np.uint8).reshape(36, 64 * 3 + 1)[:, 1:].reshape(36, 64, 3)
+    assert raw[7, 6:20].max() > 200  # верх рамки нарисован
+    assert camera_view(None) is None and len(png(np.zeros((2, 2, 3), np.uint8))) > 30

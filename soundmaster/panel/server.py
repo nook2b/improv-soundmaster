@@ -10,6 +10,7 @@ from typing import Any
 from aiohttp import WSMsgType, web
 
 from ..app import App
+from .camview import camera_view
 
 STATIC = Path(__file__).parent / "static"
 SEND_TIMEOUT = 1.0  # медленный клиент дольше этого — отключаем, цикл пульта его не ждёт
@@ -84,6 +85,12 @@ def make_web_app(app: App) -> web.Application:
     async def library(_req: web.Request) -> web.Response:
         return web.json_response(app.describe_library())
 
+    async def camera(_req: web.Request) -> web.Response:
+        img = camera_view(app.listener)
+        if img is None:
+            return web.Response(status=404, text="камера не включена или ещё нет кадров")
+        return web.Response(body=img, content_type="image/png", headers={"Cache-Control": "no-store"})
+
     async def ws_handler(req: web.Request) -> web.WebSocketResponse:
         ws = web.WebSocketResponse(heartbeat=5)
         await ws.prepare(req)
@@ -154,6 +161,7 @@ def make_web_app(app: App) -> web.Application:
     web_app = web.Application()
     web_app.router.add_get("/", index)
     web_app.router.add_get("/library", library)
+    web_app.router.add_get("/camera.png", camera)
     web_app.router.add_get("/ws", ws_handler)
     web_app.router.add_static("/static", STATIC)
     web_app.cleanup_ctx.append(ticker)

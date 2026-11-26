@@ -329,6 +329,8 @@ class App:
             "scene_cut_detector": getattr(self.listener.scenecut, "kind", "pixel")
             if self.listener and self.listener.scenecut else None,
             "scene_cut_error": getattr(self.listener.scenecut, "error", None) if self.listener else None,
+            "scene_cut_last": self.listener.last_cut if self.listener else None,
+            "camera": bool(self.camera),
             "brain": self.scheduler.status() if self.scheduler else None,
         }
         return s
