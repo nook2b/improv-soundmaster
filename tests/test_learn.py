@@ -411,3 +411,16 @@ def test_tail_right_after_cut_hidden_and_not_trained(tmp_path):
         {"id": "v_000300", "t_start": 30.0}]}), encoding="utf-8")
     (tmp_path / "labels.json").write_text(json.dumps({"v_000100": "cut"}), encoding="utf-8")
     assert [i["id"] for i in load_items(tmp_path)] == ["v_000100", "v_000300"]
+
+
+def test_collect_names_run_recordings_by_folder(tmp_path, monkeypatch):
+    """Записи run (recordings/<дата-время>/camera.mkv) — разные видео, а не одно «camera»."""
+    from soundmaster.learn import collect as col
+
+    monkeypatch.setattr(col, "ffmpeg_bin", lambda name="ffmpeg": "ffmpeg")
+    seen = []
+    monkeypatch.setattr(col, "process", lambda src, vid, title, *a, **k: seen.append((vid, title)) or {"candidates": []})
+    files = [str(tmp_path / d / "camera.mkv") for d in ("2026-11-26_22-03-23", "2026-11-26_22-12-07")]
+    col.collect(files, tmp_path / "data", tmp_path / "clips", progress=lambda s: None,
+                detector_factory=lambda: None, embedder_factory=lambda: None)
+    assert [v for v, _ in seen] == ["run_2026-11-26_22-03-23", "run_2026-11-26_22-12-07"]

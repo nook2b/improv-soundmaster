@@ -471,7 +471,11 @@ def collect(sources: list[str], out_dir: Path, clip_dir: Path, limit: int | None
             items += playlist(s)
         else:
             p = Path(s)
-            items.append({"id": p.stem, "title": p.name, "duration": 0, "url": str(p)})
+            if p.stem == "camera":  # запись run: recordings/<дата-время>/camera.mkv — имя по папке запуска
+                items.append({"id": f"run_{p.parent.name}", "title": f"Запуск {p.parent.name}", "duration": 0,
+                              "url": str(p)})
+            else:
+                items.append({"id": p.stem, "title": p.name, "duration": 0, "url": str(p)})
     items = ordered(items)
     if only_shows:
         items = [e for e in items if is_show(e["title"])]
