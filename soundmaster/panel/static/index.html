@@ -6,477 +6,864 @@
 <title>Пульт звукаря</title>
 <link rel="icon" href="data:,">
 <style>
+  /* Стиль «аппаратной» (как видеомикшер): клавиши с подсветкой, мониторы «Эфир» / «Следом».
+     Один цветовой язык везде: красный — звучит (выбрал AI), жёлтый — вручную или «внимание»,
+     зелёный — AI предлагает / готовит / норма. Шрифты системные — пульт работает без интернета. */
   :root {
-    --bg: #101317; --panel: #191e25; --panel2: #20262f; --line: #2c333d; --text: #e8ecf1; --muted: #8b95a3;
-    --accent: #3d8bfd; --ok: #2fbf71; --warn: #f0a020; --danger: #e5484d; --loud: #8a2be2;
+    --bg: #17191d; --panel: #24292f; --panel2: #1b1f25; --line: #333a43; --line2: #3d4550;
+    --text: #e7ebef; --muted: #8e98a6; --dim: #5d6670;
+    --lcd: #141c33; --lcdline: #2b3a66; --lcdtext: #cdd8ff; --lcdmuted: #8a98c8;
+    --red: #ff5257; --red2: #ff8a8d; --grn: #3ddc77; --grn2: #8af0ad; --amb: #ffb328; --amb2: #ffd27a; --blue: #4fc9ff;
+    --cap: #d6dade; --capline: #9aa1a9; --capink: #1a1c20;
+    --sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", Inter, "Segoe UI", Roboto, sans-serif;
+    --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
   }
   * { box-sizing: border-box; }
-  body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.35 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
-  /* Шапка: состояние системы одной строкой */
-  .top { position: sticky; top: 0; z-index: 3; }
-  header { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; padding: 8px 16px; background: var(--panel); border-bottom: 1px solid var(--line); }
-  header strong { font-size: 17px; margin-right: 6px; }
-  header .grow { flex: 1; }
-  .pill { padding: 3px 9px; border-radius: 999px; background: var(--line); font-size: 12.5px; white-space: nowrap; }
-  .pill.ok { background: #16432b; } .pill.bad { background: #5a1d20; } .pill.warn { background: #5a4310; }
-  #scene { font-size: 15px; font-weight: 600; background: #24324a; }
-  /* Главные кнопки — всегда под рукой */
-  .bar { display: grid; grid-template-columns: 1.4fr 1fr 1fr 1fr 1fr; gap: 8px; padding: 10px 16px; background: var(--bg); border-bottom: 1px solid var(--line); }
-  @media (max-width: 760px) { .bar { grid-template-columns: 1fr 1fr; } }
-  main { padding: 12px 16px 40px; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.35fr); gap: 16px; max-width: 1500px; }
-  @media (max-width: 1000px) { main { grid-template-columns: 1fr; } }
-  .col { display: grid; gap: 14px; align-content: start; min-width: 0; }
-  .card { min-width: 0; overflow-wrap: anywhere; }
-  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 12px; display: grid; gap: 8px; }
-  h2 { margin: 0; font-size: 12px; text-transform: uppercase; letter-spacing: .07em; color: var(--muted); display: flex; gap: 8px; align-items: center; }
-  h2 .grow { flex: 1; }
-  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 7px; }
-  button { font: inherit; color: var(--text); background: var(--panel2); border: 1px solid var(--line); border-radius: 10px; padding: 10px; cursor: pointer; text-align: left; min-height: 52px; }
-  button:hover { border-color: var(--accent); }
-  button:active, button.flash { background: var(--accent); }
-  button:disabled { opacity: .4; cursor: default; }
-  button.playing { border-color: var(--warn); box-shadow: inset 0 0 0 2px var(--warn); background: #2e2610; }
-  button.ai-on { border-color: var(--ok); box-shadow: inset 0 0 0 2px var(--ok); background: #13301f; }
-  button.ai-on .sub, button.playing .sub { color: var(--text); }
-  button.loud { border-left: 6px solid var(--loud); }
-  button.missing { opacity: .4; }
-  button.small { min-height: 30px; padding: 4px 10px; font-size: 13px; }
-  button .key { float: right; font-size: 11px; color: var(--muted); border: 1px solid var(--line); border-radius: 6px; padding: 0 5px; margin-left: 6px; }
-  button .sub { display: block; font-size: 12px; color: var(--muted); margin-top: 2px; }
-  .danger { background: #3a1416; border-color: var(--danger); }
-  .help { font-size: 12px; color: var(--muted); }
-  #modeBtn { font-size: 17px; font-weight: 600; }
-  #fxAuto.off { border-color: var(--warn); color: var(--warn); }
-  #modeBtn.auto { background: #133a26; border-color: var(--ok); }
-  #modeBtn.manual { background: #4a3608; border-color: var(--warn); }
-  #modeBtn .sub { color: var(--text); opacity: .8; font-weight: 400; }
-  /* Сейчас звучит */
-  .big { font-size: 18px; font-weight: 600; }
+  html, body { height: 100%; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.35 var(--sans); }
+  button { font: inherit; color: inherit; }
+  .app { height: 100vh; display: flex; flex-direction: column; gap: 10px; padding: 10px 12px 12px; min-height: 700px; }
+  [hidden] { display: none !important; }
+
+  /* ---- шапка ---- */
+  .top { flex: none; display: flex; align-items: center; gap: 12px; padding: 6px 10px; min-height: 46px;
+    background: var(--panel); border: 1px solid var(--line); border-radius: 6px; flex-wrap: wrap; }
+  .brand { font-weight: 800; font-size: 14px; letter-spacing: .14em; color: #fff; }
+  .tabs { display: flex; gap: 4px; }
+  .tab { font-weight: 600; font-size: 13px; color: var(--muted); padding: 6px 12px; border-radius: 4px;
+    border: 1px solid transparent; background: transparent; cursor: pointer; }
+  .tab:hover { color: var(--text); }
+  .tab.on { color: #fff; background: #2b323b; border-color: var(--line2); }
+  .tab .warn { color: var(--amb); }
+  .clock { flex: 1; display: flex; justify-content: center; min-width: 260px; }
+  .clock > div { display: flex; align-items: center; gap: 12px; padding: 5px 14px; background: #0e1220;
+    border: 1px solid var(--lcdline); border-radius: 4px; font: 600 14px var(--mono); color: var(--lcdtext); white-space: nowrap; }
+  .clock b { color: #fff; } .clock .t { color: var(--red2); } .clock .sep { color: #5d6a90; }
+  .clock .hint { font: 500 12px var(--sans); color: var(--lcdmuted); max-width: 260px; overflow: hidden; text-overflow: ellipsis; }
+  .leds { display: flex; gap: 12px; flex-wrap: wrap; }
+  .led { display: flex; align-items: center; gap: 6px; font: 600 11px var(--sans); color: #d1d8de; white-space: nowrap; cursor: default; }
+  .led i { width: 8px; height: 8px; border-radius: 50%; background: #4a5058; flex: none; }
+  .led.ok i { background: var(--grn); box-shadow: 0 0 6px var(--grn); }
+  .led.warn i { background: var(--amb); box-shadow: 0 0 6px var(--amb); }
+  .led.bad i { background: var(--red); box-shadow: 0 0 6px var(--red); }
+  .led.bad { color: var(--red2); } .led.warn { color: var(--amb2); }
+  .led.rec i { background: var(--red); box-shadow: 0 0 6px var(--red); animation: blink 1.6s infinite; }
+  @keyframes blink { 50% { opacity: .35; } }
+  .toast { font: 600 12px var(--sans); color: var(--amb2); max-width: 360px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+  /* ---- клавиши ---- */
+  .k { position: relative; display: flex; align-items: center; justify-content: center; min-height: 40px; border-radius: 5px;
+    border: 1px solid var(--capline); background: var(--cap); color: var(--capink); font: 700 12px/1.15 var(--sans);
+    box-shadow: inset 0 -3px 0 rgba(0,0,0,.18); cursor: pointer; padding: 4px 16px 4px 6px; text-align: center;
+    overflow-wrap: normal; word-break: normal; hyphens: auto; user-select: none; }
+  .k:hover { filter: brightness(1.07); }
+  .k:active, .k.flash { transform: translateY(1px); box-shadow: inset 0 -1px 0 rgba(0,0,0,.2); filter: brightness(.92); }
+  .k .hk { position: absolute; top: 3px; right: 5px; font: 600 9.5px var(--mono); opacity: .6; }
+  .k.red { background: var(--red); border-color: var(--red2); color: #fff; box-shadow: 0 0 14px rgba(255,82,87,.6), inset 0 -3px 0 rgba(0,0,0,.2); }
+  .k.grn { background: var(--grn); border-color: var(--grn2); color: #062a14; box-shadow: 0 0 14px rgba(61,220,119,.5), inset 0 -3px 0 rgba(0,0,0,.18); }
+  .k.amb { background: var(--amb); border-color: var(--amb2); color: #2b1a00; box-shadow: 0 0 14px rgba(255,179,40,.5), inset 0 -3px 0 rgba(0,0,0,.18); }
+  .k.pulse { animation: pulse 1s infinite; }
+  @keyframes pulse { 50% { filter: brightness(1.25); box-shadow: 0 0 22px rgba(61,220,119,.8); } }
+  .k.loud { outline: 2px solid var(--red); outline-offset: -2px; }
+  .k.off, .k:disabled { background: #6c7178; border-color: #5a5f66; color: #2a2d31; opacity: .55; cursor: default; box-shadow: none; filter: none; transform: none; }
+  .k.dark { background: #3b4149; border-color: #4e565f; color: var(--text); }
+  .k.big { min-height: 64px; font-size: 15px; flex-direction: column; gap: 1px; }
+  .k.sm { min-height: 30px; font-size: 11px; padding: 3px 18px 3px 8px; }
+  .k .sub2 { display: block; font: 600 10px var(--mono); text-transform: none; letter-spacing: 0; margin-top: 2px; }
+  .lbl { font: 500 11px/1.25 var(--sans); color: var(--lcdtext); text-align: center; padding: 3px 3px; background: #1a2340;
+    border: 1px solid var(--lcdline); border-radius: 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 4px; }
+  .lbl.red { color: var(--red2); } .lbl.grn { color: #7ff0a6; } .lbl.amb { color: var(--amb2); }
+  .sec { font: 700 10px var(--sans); letter-spacing: .12em; color: var(--muted); text-transform: uppercase; }
+  .help { font-size: 11.5px; color: var(--muted); }
+
+  /* ---- вкладка «Шоу» ---- */
+  .page { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 10px; }
+  .monitors { flex: none; height: clamp(180px, 25vh, 228px); display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.12fr) 200px; gap: 10px; }
+  .mon { position: relative; background: #0f1114; border: 2px solid var(--line2); border-radius: 6px; padding: 12px 14px;
+    display: flex; flex-direction: column; gap: 7px; min-width: 0; min-height: 0; overflow: hidden; }
+  .mon.program { border-color: var(--red); }
+  .mon.program.manual { border-color: var(--amb); }
+  .mon.program.silent { border-color: var(--line2); }
+  .mon.preview { border-color: var(--grn); }
+  .mon.preview.idle { border-color: #2c6a43; }
+  .monhead { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .tally { font: 800 12px var(--sans); letter-spacing: .14em; }
+  .program .tally { color: #ff6b70; } .program.manual .tally { color: var(--amb); } .program.silent .tally { color: var(--muted); }
+  .preview .tally { color: #5ee88f; }
+  .badge { font: 700 10px var(--sans); padding: 3px 7px; border-radius: 3px; letter-spacing: .06em; white-space: nowrap; }
+  .badge.ai { background: #173b25; color: #7ff0a6; } .badge.op { background: #4a3608; color: var(--amb2); } .badge.no { background: #2a2f36; color: var(--muted); }
+  #progTitle { font: 800 clamp(24px, 2.4vw, 34px)/1.05 var(--sans); color: #fff; margin-top: 2px; overflow-wrap: anywhere; }
+  #progSub { font: 500 14px var(--sans); color: #c5ccd4; }
+  #progMeta { display: flex; gap: 4px 10px; flex-wrap: wrap; font: 500 11.5px var(--mono); color: var(--muted); }
+  #progMeta .w { color: var(--amb2); }
+  .progfoot { margin-top: auto; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; font-size: 12px; color: var(--muted); }
+  .progfoot b { color: #c5ccd4; font-weight: 600; }
+  .progfoot .grow { flex: 1; }
+  .progfoot .btns { display: flex; gap: 6px; margin-left: auto; }
+  .dipbar { display: none; font: 700 12px var(--sans); color: #2b1a00; background: var(--amb); border-radius: 4px; padding: 5px 8px; }
+  .dipbar.on { display: block; animation: blink 1.2s infinite; }
+
+  .sugg { display: flex; flex-direction: column; gap: 8px; overflow: auto; min-height: 0; }
+  .item { background: #13261b; border: 1px solid #2c6a43; border-radius: 5px; padding: 9px 11px; display: flex; flex-direction: column; gap: 7px; }
+  .item.scene_end, .item.new_scene { background: #2a1f0c; border-color: #7a5520; }
+  .item.armed { background: #132a26; border-color: #2c8a6e; }
+  .item .ttl { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+  .item .ttl b { font: 700 16px var(--sans); color: #fff; }
+  .item .ttl span { font: 600 11px var(--mono); color: #7ff0a6; white-space: nowrap; }
+  .item .why { font-size: 12.5px; color: #b9c8bf; }
+  .item .acts { display: flex; gap: 8px; }
+  .item .acts .k { flex: 1; min-height: 34px; }
+  .info { background: var(--panel2); border: 1px solid var(--line); border-radius: 5px; padding: 8px 11px; font-size: 12.5px; color: #a3adb8; }
+  .info b { color: var(--text); font-weight: 700; display: block; font-size: 13px; }
+  .info.w { border-color: #7a5520; background: #2a1f0c; } .info.w b { color: var(--amb2); }
+
+  .mon.camera { padding: 0; background: #000; }
+  .mon.camera img { width: 100%; height: 100%; object-fit: contain; display: block; background: #000; }
+  .camtag { position: absolute; font: 700 11px var(--sans); color: #fff; background: rgba(0,0,0,.62); padding: 3px 7px; border-radius: 3px; }
+  .camtag.tl { left: 8px; top: 8px; letter-spacing: .1em; }
+  .camedit { position: absolute; right: 8px; top: 6px; min-height: 26px; }
+  .camtag.tr { right: 8px; top: 8px; font-family: var(--mono); font-weight: 600; }
+  .camtag.bl { left: 8px; bottom: 8px; font-family: var(--mono); font-weight: 600; max-width: calc(100% - 16px); }
+  .camtag.cut { background: rgba(23,59,37,.9); color: #7ff0a6; } .camtag.dip { background: rgba(74,54,8,.92); color: var(--amb2); }
+  .camerr { position: absolute; inset: 40px 12px auto; color: #ffb3b6; background: rgba(60,10,12,.9); border: 1px solid var(--red);
+    border-radius: 4px; padding: 8px 10px; font: 600 12.5px var(--sans); }
+  .camoff { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; text-align: center; padding: 20px; color: var(--muted); font-size: 13px; }
+
+  .meters { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 10px 10px 8px; display: flex; flex-direction: column; gap: 8px; min-height: 0; }
+  .mrow { flex: 1; display: flex; justify-content: space-between; align-items: stretch; min-height: 80px; }
+  .mcol { display: flex; flex-direction: column; align-items: center; gap: 5px; font: 600 9.5px var(--mono); color: var(--muted); }
+  .mtr { position: relative; flex: 1; width: 16px; background: #0b0d0f; border-radius: 2px; overflow: hidden; }
+  .mtr span { position: absolute; left: 0; right: 0; bottom: 0; height: 0; background: linear-gradient(to top, var(--grn) 0, var(--grn) 70%, #f2cf3b 85%, var(--red) 100%);
+    background-size: 100% var(--h, 200px); background-position: bottom; transition: height .12s linear; }
+  .mtr.speech span { background: var(--blue); }
+  .mfoot { font: 500 10px var(--mono); color: var(--muted); text-align: center; }
+
+  .lcdrow { flex: none; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); gap: 10px; }
+  .lcdbox { background: var(--lcd); border: 1px solid var(--lcdline); border-radius: 5px; padding: 7px 12px; display: flex; flex-direction: column; justify-content: center; gap: 3px; min-height: 58px; min-width: 0; }
+  .lcdbox .sec { color: #7d8cc0; display: flex; gap: 8px; align-items: center; }
+  .lcdbox .sec .grow { flex: 1; }
+  #note { font: 600 14.5px var(--sans); color: #eef2ff; overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+  #note.err { color: var(--red2); font-size: 13px; }
+  #hint { font: 500 12px var(--sans); background: #0e1220; border: 1px solid var(--lcdline); border-radius: 3px; color: var(--lcdtext); padding: 3px 7px; width: 260px; text-transform: none; letter-spacing: 0; }
+  #heard { font: 400 12.5px/1.35 var(--sans); color: var(--lcdmuted); overflow: hidden; }
+  #heard div:first-child { color: #eef2ff; }
+  #heard div { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+  .banks { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) 420px; gap: 10px; }
+  .bank, .trans { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+  .bankhead { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+  .bankhead .help { text-align: right; }
+  .genres { flex: 1.25; min-height: 0; display: grid; grid-template-columns: repeat(9, minmax(0, 1fr)); grid-auto-rows: 1fr; gap: 7px; }
+  .genres > div { display: flex; flex-direction: column; min-height: 0; }
+  .genres .k { width: 100%; flex: 1; min-height: 46px; font-size: 13px; padding: 3px 8px; }
+  .hr { height: 1px; background: var(--line); }
+  .fxrow { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) 260px; gap: 14px; }
+  .fxcol { display: flex; flex-direction: column; gap: 6px; min-width: 0; min-height: 0; }
+  .fx { flex: 1; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); grid-auto-rows: 1fr; gap: 7px; }
+  .ambs { flex: 1; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-rows: 1fr; gap: 7px; }
+  .fx .k, .ambs .k { font-size: 13.5px; min-height: 44px; }
+  .trans .keys { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px; }
+  .stopall { flex: 1; max-height: 78px; min-height: 52px; font-size: 16px; letter-spacing: .1em; }
+  .mode { display: flex; align-items: center; gap: 6px; }
+  .mode .k { min-height: 36px; font-size: 11.5px; flex: 1; padding: 3px 4px; }
+  .mode .n { width: 104px; font: 600 11.5px var(--sans); color: #c5ccd4; flex: none; }
+  .mode .n small { display: block; font-weight: 500; font-size: 10px; color: var(--muted); }
+
+  .scenes { flex: none; display: grid; grid-template-columns: 58px repeat(7, minmax(0, 1fr)); gap: 6px; min-height: 54px; }
+  .scn { display: flex; flex-direction: column; gap: 1px; padding: 5px 8px; border-radius: 4px; background: #22272e; border: 1px solid var(--line);
+    font: 500 11px/1.25 var(--sans); color: #c5ccd4; min-width: 0; }
+  .scn b { font-weight: 700; color: #eef1f4; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .scn span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .scn .bar { height: 3px; border-radius: 2px; margin-bottom: 3px; background: #5d6670; }
+  .scn.now { border: 2px solid var(--red); background: #2a1a1c; }
+  .scn.false span::after { content: " · зря Z"; color: var(--amb2); }
+  .scn.empty { background: transparent; border-style: dashed; }
+
+  /* ---- вкладка «Площадка» ---- */
+  .setup { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(360px, 1fr); gap: 10px; }
+  .setup .left { display: flex; flex-direction: column; gap: 10px; min-height: 0; }
+  .setup .right { display: flex; flex-direction: column; gap: 10px; overflow: auto; min-height: 0; padding-right: 2px; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 12px 14px; display: flex; flex-direction: column; gap: 9px; }
+  .card h3 { margin: 0; font: 700 11px var(--sans); letter-spacing: .12em; color: var(--muted); text-transform: uppercase; display: flex; gap: 8px; align-items: center; }
+  .card h3 .grow { flex: 1; }
+  .bigcam { position: relative; flex: 1; min-height: 260px; background: #000; border: 2px solid var(--line2); border-radius: 6px; overflow: hidden; }
+  .bigcam img { width: 100%; height: 100%; object-fit: contain; display: block; }
+  .bigcam.picking { border-color: var(--amb); } .bigcam.picking img { cursor: crosshair; }
+  .sliders { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px 12px; align-items: end; font-size: 12px; color: var(--muted); }
+  .sliders label { display: grid; gap: 3px; }
+  input[type=range] { width: 100%; accent-color: var(--amb); }
+  select, input[type=text] { font: 13px var(--sans); background: #0e1116; color: var(--text); border: 1px solid var(--line2); border-radius: 4px; padding: 6px 8px; width: 100%; }
+  .launch { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+  .launch label { display: grid; gap: 4px; font-size: 12px; color: var(--muted); }
   .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
-  .lead { padding: 2px 8px; border-radius: 999px; font-size: 12px; }
-  .lead.ai { background: #16432b; } .lead.op { background: #5a4310; }
-  #note { font-style: italic; }
-  /* Камера */
-  #cam { width: 100%; max-height: 340px; border-radius: 8px; display: block; background: #000; aspect-ratio: 16 / 9; object-fit: contain; }
-  #camNote { font-size: 13px; }
-  #camNote.cut { color: var(--ok); } #camNote.dip { color: var(--warn); }
-  .view { display: grid; grid-template-columns: 1fr 1fr 1fr auto; gap: 8px; align-items: center; font-size: 12px; color: var(--muted); }
-  .view label { display: grid; gap: 2px; }
-  .stagehead { display: flex; align-items: center; gap: 8px; margin-top: 10px; }
-  .launch { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 10px; margin-top: 10px; }
-  .launch label { display: grid; gap: 4px; font-size: 13px; color: var(--muted); }
-  .launch select { width: 100%; }
-  .view input[type=range] { width: 100%; }
-  @media (max-width: 700px) { .view { grid-template-columns: 1fr 1fr; } }
-  /* Подсказки */
-  .sugg { display: grid; gap: 6px; }
-  .sugg .item { display: flex; gap: 8px; align-items: center; padding: 8px; border-radius: 10px; background: #1d2a3d; border: 1px solid var(--accent); }
-  .sugg .item.scene_end { background: #2c1d3d; border-color: var(--loud); }
-  .sugg .item .grow { flex: 1; }
-  .sugg .item button { min-height: 34px; padding: 4px 10px; }
-  .sugg .empty { color: var(--muted); font-size: 13px; }
-  .heard { font-size: 13px; color: var(--text); display: grid; gap: 2px; max-height: 150px; overflow: auto; }
-  .heard div:not(:first-child) { color: var(--muted); }
-  details { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; grid-column: 1 / -1; }
-  summary { cursor: pointer; color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: .07em; }
-  details > div { margin-top: 10px; display: grid; gap: 12px; }
-  .meters { display: grid; gap: 4px; font-size: 13px; }
-  .meter { display: grid; grid-template-columns: 170px 1fr 60px; gap: 8px; align-items: center; }
-  .lvl { height: 8px; background: var(--line); border-radius: 4px; overflow: hidden; }
-  .lvl i { display: block; height: 100%; background: var(--ok); }
-  select { font: inherit; font-size: 13px; background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 6px; }
-  input[type=text] { font: inherit; padding: 8px 10px; border-radius: 10px; border: 1px solid var(--line); background: var(--bg); color: var(--text); width: 100%; }
-  .log { font: 12px/1.4 ui-monospace, Menlo, monospace; color: var(--muted); white-space: pre-wrap; max-height: 140px; overflow: auto; }
-  @media (max-width: 600px) { .meter { grid-template-columns: 110px 1fr 50px; } }
+
+  /* ---- вкладка «Журнал» ---- */
+  .logpage { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(320px, 1fr); gap: 10px; }
+  .log { flex: 1; min-height: 0; overflow: auto; font: 12px/1.45 var(--mono); color: #b5bec9; white-space: pre-wrap; background: #0f1114; border: 1px solid var(--line); border-radius: 4px; padding: 8px 10px; }
+  .inmeters { display: grid; gap: 5px; font-size: 12.5px; }
+  .inm { display: grid; grid-template-columns: 150px 1fr 56px; gap: 8px; align-items: center; }
+  .inm .lv { height: 8px; background: #0b0d0f; border-radius: 4px; overflow: hidden; }
+  .inm .lv i { display: block; height: 100%; background: var(--grn); }
+  .keysref { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; font-size: 12.5px; color: #c5ccd4; }
+  .keysref kbd { font: 600 11px var(--mono); border: 1px solid var(--line2); border-radius: 3px; padding: 1px 6px; color: var(--text); background: #2b323b; justify-self: start; }
+
+  @media (max-width: 1180px) {
+    .app { height: auto; }
+    .monitors { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); height: auto; }
+    .mon { min-height: 230px; }
+    .banks, .setup, .logpage { grid-template-columns: 1fr; }
+    .genres { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+    .fxrow { grid-template-columns: 1fr; }
+    .scenes { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+    .scenes > .sec { grid-column: 1 / -1; }
+    .lcdrow { grid-template-columns: 1fr; }
+  }
 </style>
 </head>
 <body>
-<!-- Шапка: всё о состоянии системы — одной строкой (зелёное — в порядке, жёлтое — внимание, красное — сбой) -->
-<div class="top">
-<header>
-  <strong>Пульт</strong>
-  <span class="pill" id="scene">Сцена —</span>
-  <span class="grow"></span>
-  <span class="pill" id="camPill">Камера —</span>
-  <span class="pill" id="listenPill">Слух —</span>
-  <span class="pill" id="brainPill">Модель —</span>
-  <span class="pill" id="feed">Вход —</span>
-  <span class="pill" id="out">Выход —</span>
-  <span class="pill" id="recPill">Запись —</span>
-  <span class="pill" id="conn">Нет связи</span>
-</header>
+<div class="app">
+  <!-- Шапка: вкладки, сцена и время, здоровье системы -->
+  <header class="top">
+    <span class="brand">ЗВУКАРЬ</span>
+    <nav class="tabs">
+      <button class="tab on" data-tab="show">Шоу</button>
+      <button class="tab" data-tab="setup">Площадка<span id="setupWarn" class="warn"></span></button>
+      <button class="tab" data-tab="log">Журнал</button>
+    </nav>
+    <div class="clock"><div>
+      <span>СЦЕНА <b id="cScene">—</b></span><span class="t" id="cTime">0:00</span><span class="sep">│</span><span>ШОУ <span id="cShow">0:00</span></span>
+      <span class="hint" id="cHint"></span>
+    </div></div>
+    <span class="toast" id="toast"></span>
+    <div class="leds">
+      <span class="led" id="ledCam"><i></i><span>КАМЕРА</span></span>
+      <span class="led" id="ledEar"><i></i><span>СЛУХ</span></span>
+      <span class="led" id="ledBrain"><i></i><span>МОДЕЛЬ</span></span>
+      <span class="led" id="ledIn"><i></i><span>ВХОД</span></span>
+      <span class="led" id="ledOut"><i></i><span>ВЫХОД</span></span>
+      <span class="led" id="ledRec"><i></i><span>ЗАПИСЬ</span></span>
+      <span class="led bad" id="ledConn"><i></i><span>НЕТ СВЯЗИ</span></span>
+    </div>
+  </header>
 
-<!-- Главные кнопки: всегда видны -->
-<div class="bar">
-  <button id="modeBtn"><span class="key">A</span><span id="modeTitle">—</span><span class="sub" id="modeSub"></span></button>
-  <button id="newScene">Новая сцена <span class="key">N</span><span class="sub">монтаж пропущен — нажмите</span></button>
-  <button id="undoCut" disabled>Зря сменила <span class="key">Z</span><span class="sub">камера ошиблась — вернуть музыку</span></button>
-  <button id="stopAi" class="danger">Стоп AI <span class="key">X</span><span class="sub">взять управление</span></button>
-  <button id="stopAll" class="danger">Стоп всё <span class="key">Esc</span><span class="sub">тишина</span></button>
-</div>
-</div>
-
-<main>
-  <!-- Левая колонка: что происходит -->
-  <div class="col">
-    <section class="card">
-      <h2>Сейчас звучит<span class="grow"></span><span class="lead" id="musicLead"></span></h2>
-      <div class="big" id="nowMusic">—</div>
-      <div class="row help"><span>Атмосфера: <b id="nowAmb">нет</b></span></div>
-      <div class="row">
-        <button id="releaseBtn" class="small" style="display:none">Вернуть музыку AI</button>
-        <button id="musicStop" class="small">Стоп музыка</button>
-        <button id="gen" class="small" style="display:none">Источник: —</button>
-      </div>
-      <div class="help" id="note"></div>
-    </section>
-
-    <section class="card" id="camBox" style="display:none">
-      <h2>Камера · «монтаж»<span class="grow"></span>
-        <select id="cutMode" title="Как камера меняет сцену"><option value="AUTO">сам меняет сцену</option><option value="SUGGEST">только подсказывает</option><option value="OFF">выключен</option></select></h2>
-      <img id="cam" alt="кадр камеры">
-      <div id="camErr" class="help" style="display:none;color:#ff8a80;font-weight:600"></div>
-      <div id="camNote" class="help">Рамки — люди: зелёная — на сцене, серая — за кулисами, синяя — зритель; жёлтая — чей проход оценивается.</div>
-      <div class="view">
-        <label>Приближение <input type="range" id="vZoom" min="1" max="2.5" step="0.05"><span id="vZoomV">1.0×</span></label>
-        <label>Влево ↔ вправо <input type="range" id="vX" min="0" max="1" step="0.01"></label>
-        <label>Вверх ↕ вниз <input type="range" id="vY" min="0" max="1" step="0.01"></label>
-        <button id="vReset" class="small">Весь кадр</button>
-      </div>
-      <div class="help">Обычно — «Весь кадр»: свободных актёров по бокам отсекает граница сцены (ниже), а видно, кто ушёл за кулисы и вернулся. Приближение — только если камера захватывает много лишнего за пределами зала. Настройка запоминается.</div>
-      <div id="stageBox" style="display:none">
-        <div class="stagehead"><b>Граница сцены</b><span class="grow"></span>
-          <select id="castMode" title="Смена сцены по составу актёров"><option value="AUTO">состав меняет сцену</option><option value="SUGGEST">только подсказывает</option><option value="OFF">выключен</option></select></div>
-        <div id="castNote" class="help"></div>
-        <div class="view" id="boundsSliders">
-          <label>Левые кулисы, вверху <input type="range" id="bLt" min="0" max="0.6" step="0.005"></label>
-          <label>Левые кулисы, внизу <input type="range" id="bLb" min="0" max="0.6" step="0.005"></label>
-          <label>Правые кулисы, вверху <input type="range" id="bRt" min="0.4" max="1" step="0.005"></label>
-          <label>Правые кулисы, внизу <input type="range" id="bRb" min="0.4" max="1" step="0.005"></label>
-          <label>Край сцены, слева <input type="range" id="bFl" min="0.4" max="1" step="0.005"></label>
-          <label>Край сцены, справа <input type="range" id="bFr" min="0.4" max="1" step="0.005"></label>
-          <button id="bReset" class="small">Весь кадр</button>
+  <!-- ===== Шоу ===== -->
+  <section class="page" id="tab-show">
+    <div class="monitors">
+      <!-- Эфир: что звучит сейчас и кто ведёт -->
+      <div class="mon program silent" id="program">
+        <div class="monhead"><span class="tally" id="progTally">● ЭФИР · МУЗЫКА</span><span class="badge no" id="lead">ТИШИНА</span></div>
+        <div id="progTitle">—</div>
+        <div id="progSub"></div>
+        <div id="progMeta"></div>
+        <div class="dipbar" id="dipbar">Похоже на смену сцены — музыка приглушена, проверяю…</div>
+        <div class="progfoot">
+          <span>Атмосфера: <b id="nowAmb">нет</b></span><span>·</span><span>Эффект: <b id="nowFx">—</b></span>
+          <span class="grow"></span>
+          <span class="btns"><button class="k sm amb" id="releaseBtn" hidden>Вернуть AI</button>
+          <button class="k sm dark" id="gen" hidden>Источник</button>
+          <button class="k sm dark" id="musicStop">Стоп музыка</button></span>
         </div>
-        <div class="stagehead"><button id="floorBtn" class="small">Отметить пол сцены (4 клика по кадру)</button>
-          <button id="floorClear" class="small" hidden>Убрать пол</button><span class="grow"></span></div>
-        <div id="floorNote" class="help">Лучше всего — пол сцены: программа поймёт перспективу. Кликните по кадру 4 угла пола: передний левый, передний правый, задний правый, задний левый. Тогда сбоку от пола (вдоль стен) — кулисы, ближе переднего края — зрители, а ползунки линий не нужны.</div>
-        <div class="help">Оранжевые линии — кулисы: кто за ними, тот не на сцене (серая рамка). Голубая — передний край сцены: ступни ниже — зритель (синяя); край в самом низу — не задан. Зелёная рамка — на сцене. Настройка запоминается; на новой площадке — выставить заново.</div>
       </div>
-    </section>
 
-    <section class="card">
-      <h2>Слышно со сцены</h2>
-      <div class="heard" id="heard"><div class="help">—</div></div>
-    </section>
-  </div>
-
-  <!-- Правая колонка: что можно сделать -->
-  <div class="col">
-    <section class="card">
-      <h2>Подсказки AI</h2>
-      <div class="sugg" id="sugg"><div class="empty">Нет подсказок</div></div>
-      <div id="armedBox" style="display:none"><div class="sugg"><div class="item"><span class="grow" id="armedText"></span>
-        <button id="fireBtn">Сработать <span class="key">F</span></button>
-        <button id="disarmBtn">Снять</button></div></div></div>
-    </section>
-
-    <section class="card">
-      <h2>Музыка вручную<span class="grow"></span><span class="help" id="poolHelp" style="text-transform:none;letter-spacing:0"></span></h2>
-      <div class="grid" id="pool"></div>
-      <div class="grid" id="musicStates"></div>
-    </section>
-
-    <section class="card">
-      <h2>Эффекты<span class="grow"></span><button id="fxAuto" class="small" title="Выкл: AI, слова-подводки и жесты не запускают и не подсказывают эффекты; кнопки работают">Эффекты AI: —</button></h2>
-      <div class="grid" id="effects"></div>
-    </section>
-
-    <section class="card">
-      <h2>Атмосфера места<span class="grow"></span><button id="ambStop" class="small">Стоп атмосфера</button></h2>
-      <div class="grid" id="ambience"></div>
-    </section>
-  </div>
-
-  <!-- Запуск и устройства: выбор вместо флагов командной строки -->
-  <details id="launchBox">
-    <summary>Запуск и устройства: камера, микрофон, вывод звука, распознавание, «мозг», музыка</summary>
-    <div class="launch">
-      <label>Камера <select id="lCamera"></select></label>
-      <label>Микрофон (вход звука) <select id="lInput"></select></label>
-      <label>Куда выводить звук <select id="lOutput"></select></label>
-      <label>Распознавание речи <select id="lAsr"></select></label>
-      <label>«Мозг» <select id="lBrain"></select></label>
-      <label>Музыка <select id="lMusic"></select></label>
-      <label>Запись <select id="lRecord"></select></label>
-    </div>
-    <div class="row" style="margin-top:10px">
-      <button id="lApply">Сохранить и перезапустить</button>
-      <button id="lRefresh" class="small">Обновить списки</button>
-      <span id="lNote" class="help"></span>
-    </div>
-    <p class="help" id="lFound"></p>
-    <p class="help">Выбор запоминается: в следующий раз программа запустится с ним сама, команды набирать не нужно
-      (двойной клик по «Звукарь.command» в папке проекта). При перезапуске запись этого запуска закрывается, начинается новая; пульт переподключится сам через несколько секунд.</p>
-  </details>
-
-  <!-- Служебное -->
-  <details id="service">
-    <summary>Служебное: вход, модель, журнал, клавиши</summary>
-    <div>
-      <div class="row">
-        <button id="brainBtn" class="small" style="display:none">Модель: вкл</button>
-        <button id="mark" class="small">Отметка события <span class="key">.</span></button>
-        <input type="text" id="hint" placeholder="Подсказка модели о сцене (место, жанр) — необязательно, Enter — новая сцена" style="flex:1;min-width:240px">
+      <!-- Следом: что AI готовит или предлагает -->
+      <div class="mon preview idle" id="preview">
+        <div class="monhead"><span class="tally">● СЛЕДОМ · AI ГОТОВИТ</span><span class="help" id="prevCount"></span></div>
+        <div class="help" id="suggEmpty">Подсказок нет. Здесь AI предлагает эффекты, музыку и новую сцену — принять клавишей или кнопкой.</div>
+        <div class="sugg" id="sugg"></div>
+        <div class="info" id="nextInfo" style="margin-top:auto"></div>
       </div>
-      <div><h2>Вход</h2><div class="meters" id="meters"></div></div>
-      <div><h2>Журнал</h2><div class="log" id="log"></div></div>
-      <p class="help">Клавиши: <b>A</b> — автопилот/ручное, <b>N</b> — новая сцена, <b>Z</b> — зря сменила (камера ошиблась), <b>X</b> — стоп AI, <b>Esc</b> — стоп всё,
-        цифры — эффекты, <b>E T R</b> — атмосфера; принять подсказку: эффект <b>S</b>, музыка <b>M</b>, отбивка <b>B</b>,
-        взведённый эффект <b>F</b>, отметка <b>.</b>. Клавиши работают, когда окно пульта активно.</p>
+
+      <!-- Камера -->
+      <div class="mon camera" id="camMon">
+        <img id="cam" alt="кадр камеры">
+        <span class="camtag tl">КАМЕРА<span id="camMode" style="font-weight:600;letter-spacing:0"></span></span>
+        <button class="k sm amb camedit" id="camEdit" title="Отметить на кадре пол сцены: сбоку — кулисы (оффстейдж), спереди — зрители">Разметить сцену</button>
+        <span class="camtag bl" id="camNote"></span>
+        <div class="camerr" id="camErr" hidden></div>
+        <div class="camoff" id="camOff" hidden>Камера выключена.<br>Выбрать камеру — вкладка «Площадка».</div>
+      </div>
+
+      <!-- Уровни: что приходит и что уходит в зал -->
+      <div class="meters">
+        <span class="sec">Уровни</span>
+        <div class="mrow" id="mrow">
+          <div class="mcol" title="Вход (рекордер у сцены)"><div class="mtr" id="mIn"><span></span></div>ВХОД</div>
+          <div class="mcol" title="Идёт речь"><div class="mtr speech" id="mSpeech"><span></span></div>РЕЧЬ</div>
+          <div class="mcol" title="Музыка на выходе"><div class="mtr" id="mMusic"><span></span></div>МУЗ</div>
+          <div class="mcol" title="Эффекты и отбивки"><div class="mtr" id="mFx"><span></span></div>ЭФФ</div>
+          <div class="mcol" title="Атмосфера"><div class="mtr" id="mAmb"><span></span></div>АТМ</div>
+          <div class="mcol" title="Выход в зал (после лимитера)"><div class="mtr" id="mOut"><span></span></div>ВЫХ</div>
+        </div>
+        <div class="mfoot" id="mfoot">—</div>
+      </div>
     </div>
-  </details>
-</main>
+
+    <!-- Дисплеи: что понял «мозг» и что слышно со сцены -->
+    <div class="lcdrow">
+      <div class="lcdbox">
+        <span class="sec">Модель думает<span class="grow"></span>
+          <input type="text" id="hint" placeholder="подсказка: место, жанр — Enter = новая сцена" title="Подсказка модели о сцене. Enter — начать новую сцену с этой подсказкой"></span>
+        <span id="note">—</span>
+      </div>
+      <div class="lcdbox">
+        <span class="sec">Слышно со сцены</span>
+        <div id="heard">—</div>
+      </div>
+    </div>
+
+    <!-- Банки кнопок и блок перехода -->
+    <div class="banks">
+      <div class="bank">
+        <div class="bankhead"><span class="sec">Музыка вручную · жанры пула</span>
+          <span class="help" id="poolHelp">нажатие — мелодия жанра, ещё раз — следующая · AI не перебьёт до новой сцены</span></div>
+        <div class="genres" id="pool"></div>
+        <div class="hr"></div>
+        <div class="fxrow">
+          <div class="fxcol">
+            <div class="bankhead"><span class="sec">Эффекты · клавиши</span><span class="help">красная рамка — громкие, только вручную</span></div>
+            <div class="fx" id="effects"></div>
+          </div>
+          <div class="fxcol">
+            <span class="sec">Атмосфера · только вручную</span>
+            <div class="ambs" id="ambience"></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="trans">
+        <span class="sec">Переход</span>
+        <div class="keys">
+          <button class="k big" id="modeBtn">Автопилот<span class="hk">A</span></button>
+          <button class="k big" id="newScene">Новая сцена<span class="hk">N</span></button>
+          <button class="k big" id="undoCut" disabled>Зря сменила<span class="sub2" id="undoLeft">камера ошиблась</span><span class="hk">Z</span></button>
+          <button class="k big" id="stopAi">Стоп AI<span class="sub2">взять управление</span><span class="hk">X</span></button>
+        </div>
+        <button class="k red stopall" id="stopAll">Стоп всё — тишина<span class="hk">Esc</span></button>
+        <div class="hr"></div>
+        <div class="mode" id="cutModes" hidden><span class="n">Смена сцены<small id="cutSub">камера</small></span>
+          <button class="k" data-cut="AUTO">Авто</button><button class="k" data-cut="SUGGEST">Подск.</button><button class="k" data-cut="OFF">Выкл</button></div>
+        <div class="mode"><span class="n">Эффекты AI<small>подсказки, слова</small></span>
+          <button class="k" data-fx="1">Вкл</button><button class="k" data-fx="0">Выкл</button></div>
+        <div class="mode" id="brainModes" hidden><span class="n">Мозг<small id="brainSub">модель</small></span>
+          <button class="k" data-brain="1">Вкл</button><button class="k" data-brain="0">Выкл</button></div>
+      </div>
+    </div>
+
+    <!-- Лента сцен -->
+    <div class="scenes" id="scenes"><span class="sec" style="display:flex;align-items:center">Сцены</span></div>
+  </section>
+
+  <!-- ===== Площадка ===== -->
+  <section class="page" id="tab-setup" hidden>
+    <div class="setup">
+      <div class="left">
+        <div class="bigcam" id="bigcam"><img id="camSetup" alt="кадр камеры"><div class="camerr" id="camErr2" hidden></div>
+          <div class="camoff" id="camOff2" hidden>Камера выключена — выберите её справа в «Запуск и устройства».</div></div>
+        <div class="card">
+          <h3>Кадр<span class="grow"></span><button class="k sm dark" id="vReset">Весь кадр</button></h3>
+          <div class="sliders">
+            <label>Приближение <span id="vZoomV">1.0×</span><input type="range" id="vZoom" min="1" max="2.5" step="0.05"></label>
+            <label>Влево ↔ вправо <input type="range" id="vX" min="0" max="1" step="0.01"></label>
+            <label>Вверх ↕ вниз <input type="range" id="vY" min="0" max="1" step="0.01"></label>
+          </div>
+          <div class="help">Обычно — «Весь кадр»: свободных актёров по бокам отсекает граница сцены, а видно, кто ушёл за кулисы и вернулся. Приближение — только если камера захватывает много лишнего за пределами зала.</div>
+        </div>
+      </div>
+      <div class="right">
+        <div class="card" id="stageCard">
+          <h3>Граница сцены<span class="grow"></span><span id="castNote" style="text-transform:none;letter-spacing:0;font-weight:500"></span></h3>
+          <div class="row">
+            <button class="k amb" id="floorBtn" style="flex:1">Отметить пол сцены — 4 клика по кадру</button>
+            <button class="k dark" id="floorClear" hidden>Убрать пол</button>
+          </div>
+          <div class="help" id="floorNote">Лучше всего — пол сцены: программа поймёт перспективу. Кликните по кадру слева 4 угла пола: передний левый, передний правый, задний правый, задний левый. Сбоку от пола — кулисы, ближе переднего края — зрители.</div>
+          <div class="sliders" id="boundsSliders">
+            <label>Левые кулисы, вверху <input type="range" id="bLt" min="0" max="0.6" step="0.005"></label>
+            <label>Левые кулисы, внизу <input type="range" id="bLb" min="0" max="0.6" step="0.005"></label>
+            <button class="k sm dark" id="bReset">Сбросить линии</button>
+            <label>Правые кулисы, вверху <input type="range" id="bRt" min="0.4" max="1" step="0.005"></label>
+            <label>Правые кулисы, внизу <input type="range" id="bRb" min="0.4" max="1" step="0.005"></label>
+            <span></span>
+            <label>Край сцены, слева <input type="range" id="bFl" min="0.4" max="1" step="0.005"></label>
+            <label>Край сцены, справа <input type="range" id="bFr" min="0.4" max="1" step="0.005"></label>
+          </div>
+          <div class="help">Рамки на кадре: зелёная — на сцене, серая — за кулисами, синяя — зритель, жёлтая — чей проход оценивается. Оранжевые линии — кулисы, голубая — передний край. Настройка запоминается; на новой площадке — выставить заново.</div>
+        </div>
+        <div class="card">
+          <h3>Смена сцены по камере</h3>
+          <div class="mode"><span class="n">Проход<small>перед сценой</small></span>
+            <button class="k" data-cut1="AUTO">Авто</button><button class="k" data-cut1="SUGGEST">Подск.</button><button class="k" data-cut1="OFF">Выкл</button></div>
+          <div class="mode" id="castRow"><span class="n">Состав<small>кто на сцене</small></span>
+            <button class="k" data-cast="AUTO">Авто</button><button class="k" data-cast="SUGGEST">Подск.</button><button class="k" data-cast="OFF">Выкл</button></div>
+          <div class="help">На вкладке «Шоу» один переключатель меняет оба сразу. Здесь — по отдельности.</div>
+        </div>
+        <div class="card">
+          <h3>Запуск и устройства<span class="grow"></span><button class="k sm dark" id="lRefresh">Обновить списки</button></h3>
+          <div class="launch">
+            <label>Камера <select id="lCamera"></select></label>
+            <label>Микрофон (вход звука) <select id="lInput"></select></label>
+            <label>Куда выводить звук <select id="lOutput"></select></label>
+            <label>Распознавание речи <select id="lAsr"></select></label>
+            <label>«Мозг» <select id="lBrain"></select></label>
+            <label>Музыка <select id="lMusic"></select></label>
+            <label>Запись <select id="lRecord"></select></label>
+          </div>
+          <div class="row"><button class="k amb" id="lApply" style="flex:1">Сохранить и перезапустить</button></div>
+          <span id="lNote" class="help"></span>
+          <span class="help" id="lFound"></span>
+          <span class="help">Выбор запоминается: в следующий раз программа запустится с ним сама. При перезапуске запись этого запуска закрывается, начинается новая; пульт переподключится сам через несколько секунд.</span>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ===== Журнал ===== -->
+  <section class="page" id="tab-log" hidden>
+    <div class="logpage">
+      <div class="card" style="min-height:0">
+        <h3>Журнал пульта<span class="grow"></span><button class="k sm dark" id="mark">Отметка события<span class="hk">.</span></button></h3>
+        <div class="log" id="log"></div>
+      </div>
+      <div style="display:flex;flex-direction:column;gap:10px;overflow:auto;min-height:0">
+        <div class="card"><h3>Вход звука<span class="grow"></span><span id="inProfile" style="text-transform:none;letter-spacing:0;font-weight:500"></span></h3><div class="inmeters" id="meters"></div></div>
+        <div class="card"><h3>Модель</h3><div class="help" id="brainInfo">—</div></div>
+        <div class="card"><h3>Клавиши</h3>
+          <div class="keysref">
+            <kbd>A</kbd><span>автопилот / ручное управление</span>
+            <kbd>N</kbd><span>новая сцена (монтаж пропущен)</span>
+            <kbd>Z</kbd><span>зря сменила — камера ошиблась, вернуть музыку</span>
+            <kbd>X</kbd><span>стоп AI — взять управление</span>
+            <kbd>Esc</kbd><span>стоп всё — тишина</span>
+            <kbd>1–0</kbd><span>эффекты</span>
+            <kbd>E T R</kbd><span>атмосфера</span>
+            <kbd>S M B</kbd><span>принять подсказку: эффект, музыку, отбивку</span>
+            <kbd>F</kbd><span>сработать взведённый эффект</span>
+            <kbd>.</kbd><span>отметка события в журнале</span>
+          </div>
+          <span class="help">Клавиши работают, когда окно пульта активно; раскладка не важна.</span>
+        </div>
+      </div>
+    </div>
+  </section>
+</div>
+
 <script>
 const $ = (id) => document.getElementById(id);
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-let ws, lib = { effects: [], music: [], pool: [] }, state = null;
-let keyMap = {};
+const setText = (el, t) => { if (el.textContent !== t) el.textContent = t; };
+const mmss = (sec) => { sec = Math.max(0, Math.floor(sec || 0)); return `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, "0")}`; };
+let ws, lib = { effects: [], music: [], pool: [], missing: [], errors: [] }, state = null, keyMap = {};
 
-function send(obj) { if (ws && ws.readyState === 1) ws.send(JSON.stringify(obj)); }
-function log(text) { const el = $("log"); el.textContent = (new Date().toLocaleTimeString() + "  " + text + "\n" + el.textContent).slice(0, 4000); }
-function flash(el) { if (!el) return; el.classList.add("flash"); setTimeout(() => el.classList.remove("flash"), 120); }
-
-function button(label, sub, key, cls) {
-  const b = document.createElement("button");
-  b.innerHTML = (key ? `<span class="key">${esc(key.toUpperCase())}</span>` : "") + `${esc(label)}<span class="sub">${esc(sub)}</span>`;
-  if (cls) b.className = cls;
-  return b;
+// Цвет полоски жанра на ленте сцен
+const GENRE_COLOR = { underscore: "#7b8694", drama: "#5f9bd1", comedy: "#e8b931", noir: "#8a93ff", thriller: "#d0584c", horror: "#9b4dca",
+  romance: "#e77a9b", western: "#cf8f4f", action: "#ff7a3d", fantasy: "#6fcf97", scifi: "#4fc9ff", epic: "#c9a227", cartoon: "#f28bd0",
+  lounge: "#b48a6a", period: "#c2b280", folk: "#8fbf5a", electronic: "#36d1c4", sport: "#e0563b" };
+// Как сцена началась или закончилась (источник смены сцены → по-человечески)
+function howCut(src) {
+  if (!src) return "";
+  if (src === "start") return "начало";
+  if (src === "manual") return "вручную N";
+  if (src === "confirmed_scene_cut") return "подсказка принята";
+  if (src === "labels") return "по разметке";
+  if (src.startsWith("people") || src === "video") return "проход";
+  return { "cast:self_cut": "самомонтаж", "cast:full_swap": "сменилась компания", "cast:blackout": "затемнение" }[src] || src;
+}
+const genreOf = (id) => !id ? null : id.startsWith("pool:") ? id.slice(5).split("/")[0] : id.startsWith("style:") ? id.slice(6).split("/")[0] : null;
+const genreLabel = (g) => ((lib.pool || []).find(x => x.genre === g) || {}).label || g || "";
+function splitMusic(label, state) {
+  const g = genreOf(state), gl = g ? genreLabel(g) : "";
+  if (gl && label.startsWith(gl)) return [gl, label.slice(gl.length).replace(/^[,·\s\d/]+/, "").replace(/^·\s*/, "")];
+  return [label, ""];
 }
 
+const QUIET = new Set(["camera_view", "stage_bounds"]);  // ползунки — не засоряют журнал
+function send(obj) {
+  if (!(ws && ws.readyState === 1)) { toast("Нет связи с программой — команда не ушла"); return; }
+  ws.send(JSON.stringify(obj));
+  if (!QUIET.has(obj.cmd)) log("→ " + Object.entries(obj).map(([k, v]) => k === "cmd" ? v : `${k}=${v}`).join(" "));
+}
+// изменения в состоянии — строкой в журнал (что сменилось и почему)
+let prevSceneId = null, prevMusic = undefined;
+function logChanges(s) {
+  if (prevSceneId !== null && s.scene_id !== prevSceneId) log(`Сцена ${s.scene_id}: ${howCut(s.scene_start)}`);
+  if (s.scene_false_cut && prevSceneId === s.scene_id && !logChanges.falseLogged) { log("Зря сменила: прежняя сцена продолжается"); logChanges.falseLogged = true; }
+  if (prevSceneId !== s.scene_id) logChanges.falseLogged = !!s.scene_false_cut;
+  prevSceneId = s.scene_id;
+  const m = s.music.active.music, key = m ? m.state + "|" + m.owner : null;
+  if (prevMusic !== undefined && key !== prevMusic) log(m ? `Музыка: ${m.label} (${m.owner === "manual" ? "вручную" : m.owner === "ai" ? "AI" : "автоматически"})` : "Музыка: тишина");
+  prevMusic = key;
+}
+function log(text) { const el = $("log"); el.textContent = (new Date().toLocaleTimeString() + "  " + text + "\n" + el.textContent).slice(0, 20000); }
+let toastTimer = null;
+function toast(text) { setText($("toast"), text); clearTimeout(toastTimer); toastTimer = setTimeout(() => setText($("toast"), ""), 5000); }
+function flash(el) { if (!el) return; el.classList.add("flash"); setTimeout(() => el.classList.remove("flash"), 120); }
+function key(label, hotkey, cls) {
+  const b = document.createElement("button");
+  b.className = "k " + (cls || "");
+  b.innerHTML = esc(label) + (hotkey ? `<span class="hk">${esc(hotkey.toUpperCase())}</span>` : "");
+  return b;
+}
+function led(id, cls, text, title) { const el = $(id); el.className = "led " + (cls || ""); setText(el.querySelector("span"), text); el.title = title || ""; }
+
+// ---- вкладки ----
+let tab = "show";
+function showTab(name) {
+  tab = name;
+  document.querySelectorAll(".tab").forEach(b => b.classList.toggle("on", b.dataset.tab === name));
+  for (const t of ["show", "setup", "log"]) $("tab-" + t).hidden = t !== name;
+  if (name === "setup" && !launchInfo) loadLaunch();
+}
+document.querySelectorAll(".tab").forEach(b => b.onclick = () => showTab(b.dataset.tab));
+
+// ---- библиотека: кнопки жанров, эффектов, атмосферы ----
 async function loadLibrary() {
   const r = await fetch("/library");
   if (!r.ok) throw new Error(`/library: HTTP ${r.status}`);
   lib = await r.json();
   keyMap = {};  // библиотеку перечитываем после переподключения — клавиши собираем заново
-  const eff = $("effects"); eff.innerHTML = "";
-  for (const e of lib.effects) {
-    const kind = e.channel === "sting" ? "отбивка" : ({sync: "синхронный", context: "по событию", background: "фон"}[e["class"]] || "");
-    const sub = (e.risk === "loud" ? "только вручную · " : "") + kind;
-    const b = button(e.label, e.available ? sub : "нет файла", e.hotkey, (e.risk === "loud" ? "loud " : "") + (e.available ? "" : "missing"));
-    b.dataset.effect = e.id;
-    b.onclick = () => { flash(b); send({ cmd: "play", effect: e.id }); };
-    eff.appendChild(b);
-    if (e.hotkey) keyMap[e.hotkey.toLowerCase()] = b;
+  const pool = $("pool"); pool.innerHTML = "";
+  for (const g of lib.pool || []) {
+    const cell = document.createElement("div");
+    const b = key(g.label.replace(/\//g, "/​"), null, g.available ? "" : "off");
+    b.dataset.pool = g.genre;
+    b.onclick = () => { flash(b); send({ cmd: "pool", genre: g.genre }); };
+    const l = document.createElement("div"); l.className = "lbl"; l.textContent = g.available ? `${g.available} мелод.` : "нет записей";
+    cell.append(b, l); pool.appendChild(cell);
   }
-  const amb = $("ambience"), ms = $("musicStates"); amb.innerHTML = ""; ms.innerHTML = "";
+  // музыкальные состояния-файлы (не атмосфера) — туда же, в банк музыки
+  const amb = $("ambience"); amb.innerHTML = "";
   for (const m of lib.music) {
     const isAmb = m.channel === "ambience";
-    const b = button(m.label.replace(/\s*\(атмосфера\)$/, ""), m.has_file ? (isAmb ? "ещё раз — выключить" : "музыка · файл") : "нет файла", m.hotkey, m.has_file ? "" : "missing");
+    const name = m.label.replace(/\s*\(атмосфера\)$/, "");
+    const b = key(name, m.hotkey, m.has_file ? "" : "off");
+    b.title = m.has_file ? (isAmb ? "ещё раз — выключить" : "музыка из файла") : "нет файла";
     b.dataset.music = m.id;
     b.onclick = () => {
       flash(b);
       const on = state && Object.values(state.music.active).some(a => a.state === m.id);
       send(on ? { cmd: "stop_channel", channel: m.channel } : { cmd: "music", state: m.id });
     };
-    (isAmb ? amb : ms).appendChild(b);
+    if (isAmb) amb.appendChild(b);
+    else { const cell = document.createElement("div"); const l = document.createElement("div"); l.className = "lbl"; l.textContent = "файл"; cell.append(b, l); $("pool").appendChild(cell); }
     if (m.hotkey) keyMap[m.hotkey.toLowerCase()] = b;
   }
-  if (!amb.children.length) amb.innerHTML = '<div class="help">Атмосфера не настроена</div>';
-  ms.style.display = ms.children.length ? "" : "none";
-  const pool = $("pool"); pool.innerHTML = "";
-  for (const g of lib.pool || []) {
-    const b = button(g.label, g.available ? `${g.available} мелод.` : "нет записей", null, g.available ? "" : "missing");
-    b.dataset.pool = g.genre;
-    b.onclick = () => { flash(b); send({ cmd: "pool", genre: g.genre }); };
-    pool.appendChild(b);
+  const stopAmb = key("Стоп", null, "dark"); stopAmb.onclick = () => { flash(stopAmb); send({ cmd: "stop_channel", channel: "ambience" }); };
+  amb.appendChild(stopAmb);
+  const eff = $("effects"); eff.innerHTML = "";
+  const hkOrder = (e) => !e.hotkey ? 99 : e.hotkey === "0" ? 10 : /^\d$/.test(e.hotkey) ? +e.hotkey : 50;
+  for (const e of [...lib.effects].sort((x, y) => hkOrder(x) - hkOrder(y))) {
+    const b = key(e.label, e.hotkey, (e.risk === "loud" || e.channel === "sting" ? "loud " : "") + (e.available ? "" : "off"));
+    b.title = e.label + (e.available ? "" : " — нет файла") + (e.risk === "loud" ? " · громкий, только вручную" : "");
+    b.dataset.effect = e.id;
+    b.onclick = () => { flash(b); send({ cmd: "play", effect: e.id }); };
+    eff.appendChild(b);
+    if (e.hotkey) keyMap[e.hotkey.toLowerCase()] = b;
   }
   const missingPool = (lib.pool || []).filter(g => !g.available).length;
-  $("poolHelp").textContent = (lib.pool || []).length
-    ? "нажатие — мелодия жанра, ещё раз — следующая; AI не перебьёт до новой сцены" + (missingPool ? ` · нет записей у ${missingPool} жанров` : "")
-    : "пул не настроен";
+  if (!(lib.pool || []).length) setText($("poolHelp"), "пул не настроен — sounds/pool");
+  else if (missingPool) setText($("poolHelp"), `нажатие — мелодия жанра, ещё раз — следующая · нет записей у ${missingPool} жанров`);
   if (lib.missing.length) log("Нет файлов: " + lib.missing.join(", "));
   if (lib.errors.length) log("Ошибки файлов: " + lib.errors.join("; "));
+  if (state) render(state);
+}
+
+// ---- индикаторы уровня: быстрый подъём, плавный спад ----
+const meterVal = {};
+function meter(id, db) {
+  const el = $(id), prev = meterVal[id] ?? -90;
+  const v = db == null ? -90 : Math.max(db, prev - 4);
+  meterVal[id] = v;
+  const span = el.firstElementChild;
+  el.style.setProperty("--h", el.clientHeight + "px");
+  span.style.height = Math.max(0, Math.min(100, (v + 60) / 60 * 100)) + "%";
 }
 
 function render(s) {
   state = s;
-  const auto = s.automation;
-  const age = Math.max(0, Math.floor(s.scene_age || 0));
-  $("scene").textContent = `Сцена ${s.scene_id} · ${Math.floor(age / 60)}:${String(age % 60).padStart(2, "0")}` + (s.scene_hint ? ` · ${s.scene_hint}` : "");
-  $("modeBtn").className = auto ? "auto" : "manual";
-  $("fxAuto").textContent = s.effects_auto ? "Эффекты AI: вкл" : "Эффекты AI: выкл";
-  $("fxAuto").classList.toggle("off", !s.effects_auto);
-  $("undoCut").disabled = !s.can_undo_cut;
-  $("modeTitle").textContent = auto ? "Автопилот" : "Ручное управление";
-  $("modeSub").textContent = auto ? "AI ведёт музыку и сцены · нажмите — взять управление" : "AI только подсказывает · нажмите — вернуть автопилот";
-  $("out").textContent = `Выход ${s.output.latency_ms} мс` + (s.output.xruns ? ` · сбоев ${s.output.xruns}` : "") + (s.output.limited_blocks ? ` · лимитер ${s.output.limited_blocks}` : "");
-  $("out").className = "pill " + (s.output.xruns ? "warn" : "");
+  logChanges(s);
+  const auto = s.automation, L = s.listen || {}, M = s.music, B = L.brain;
 
-  // Сейчас звучит и кто ведёт
-  const M = s.music, cur = M.active.music, amb = M.active.ambience;
-  const src = (a) => a.source === "none" ? "нет источника — тишина" : a.source === "generator" ? "генератор" : "запись";
-  $("nowMusic").textContent = cur ? `${cur.label} · ${src(cur)}` : (M.pool_loading ? "загружается запись…" : "не играет");
-  const lead = $("musicLead");
-  if (!cur) { lead.textContent = ""; lead.className = "lead"; }
-  else if (cur.owner === "manual") { lead.textContent = auto ? "ведёте вы — до новой сцены" : "ведёте вы"; lead.className = "lead op"; }
-  else { lead.textContent = auto ? "ведёт AI" : "включил AI — дальше не меняет"; lead.className = "lead " + (auto ? "ai" : "op"); }
-  $("releaseBtn").style.display = auto && cur && cur.owner === "manual" ? "" : "none";
-  $("nowAmb").textContent = amb ? amb.label.replace(/\s*\(атмосфера\)$/, "") : "нет";
+  // ---- шапка ----
+  setText($("cScene"), String(s.scene_id));
+  setText($("cTime"), mmss(s.scene_age));
+  setText($("cShow"), mmss(s.show_age));
+  setText($("cHint"), s.scene_hint ? "· " + s.scene_hint : "");
+  led("ledCam", !L.camera ? "" : (L.camera_error || L.scene_cut_error ? "bad" : (L.scene_cut_detector === "pixel" ? "warn" : "ok")),
+    !L.camera ? "КАМЕРА ВЫКЛ" : L.camera_error ? "КАМЕРА: СБОЙ" : L.scene_cut_detector === "pixel" ? "КАМЕРА · ПИКСЕЛИ" : "КАМЕРА",
+    L.camera_error || L.scene_cut_error || (L.scene_cut_detector === "pixel" ? "YOLO не загрузилась — работает запасной детектор по пикселям" : ""));
+  const asrState = { loading: " · ЗАГРУЗКА", error: " · ОШИБКА" }[L.asr_state] || "";
+  led("ledEar", L.error ? "bad" : (L.enabled && L.asr ? (L.asr_state === "loading" ? "warn" : "ok") : ""),
+    L.enabled && L.asr ? `СЛУХ${asrState}${L.speech ? " · речь" : ""}` : "СЛУХ ВЫКЛ", L.error || (L.asr ? "распознавание: " + L.asr : ""));
+  if (B) led("ledBrain", B.stopped_by_budget || B.errors ? (B.stopped_by_budget ? "bad" : "warn") : (B.enabled ? "ok" : ""),
+    `МОДЕЛЬ $${Number(B.cost).toFixed(2)}` + (B.latency_p50 ? ` · ${String(B.latency_p50).replace(".", ",")} с` : "")
+      + (B.errors ? ` · ошибок ${B.errors}` : "") + (B.stopped_by_budget ? " · БЮДЖЕТ" : "") + (B.enabled ? "" : " · ВЫКЛ"),
+    `${B.provider}:${B.model} · запросов ${B.requests}` + (B.last_error ? ` · последняя ошибка: ${B.last_error.replace(/sk-[^\s"',}]*/g, "sk-…")}` : ""));
+  else led("ledBrain", "", "МОДЕЛЬ ВЫКЛ", "");
+  led("ledIn", s.input.error ? "bad" : (s.input.enabled ? "ok" : ""), "ВХОД " + s.input.profile + (s.input.error ? " · НЕ ОТКРЫЛСЯ" : ""),
+    (s.input.error || "") + (s.clean_actor_feed ? " Чистый звук актёров." : " Общий микрофон: эффекты AI только подсказками."));
+  const O = s.output;
+  led("ledOut", O.render_errors ? "bad" : (O.xruns ? "warn" : "ok"), `ВЫХОД ${Math.round(O.latency_ms)} мс` + (O.xruns ? ` · сбоев ${O.xruns}` : ""),
+    `задержка ${O.latency_ms} мс · срабатываний лимитера ${O.limited_blocks} · сбоев ${O.xruns}`);
+  led("ledRec", s.recording ? "rec" : "", s.recording ? "ЗАПИСЬ" : "БЕЗ ЗАПИСИ", s.recording || "запись выключена");
 
-  const playing = new Set(s.playing.map(p => p.effect));
-  document.querySelectorAll("[data-effect]").forEach(b => b.classList.toggle("playing", playing.has(b.dataset.effect)));
-  const activeIds = new Set(Object.values(M.active).map(a => a.state));
-  document.querySelectorAll("[data-music]").forEach(b => b.classList.toggle("playing", activeIds.has(b.dataset.music)));
-  // какой жанр звучит: выбранный вручную (pool:жанр/n) или моделью (style:жанр/настроение/…) — кнопка горит
-  const genreOf = (id) => !id ? null : id.startsWith("pool:") ? id.slice(5).split("/")[0]
-    : id.startsWith("style:") ? id.slice(6).split("/")[0] : null;
-  const poolGenre = genreOf(cur && cur.state) || genreOf(M.pool_loading);
-  const byAi = cur && cur.owner !== "manual";
-  document.querySelectorAll("[data-pool]").forEach(b => {
-    const on = b.dataset.pool === poolGenre;
-    b.classList.toggle("playing", on && !byAi);
-    b.classList.toggle("ai-on", on && !!byAi);
-    const g = (lib.pool || []).find(x => x.genre === b.dataset.pool);
-    const sub = b.querySelector(".sub");
-    if (!sub || !g) return;
-    if (on && cur) {
-      const rest = cur.label.startsWith(g.label) ? cur.label.slice(g.label.length).replace(/^[,·\s]+/, "") : cur.label;
-      sub.textContent = (byAi ? "выбрал AI · " : "вы · ") + rest;
-    } else sub.textContent = g.available ? `${g.available} мелод.` : "нет записей";
-  });
-  $("gen").style.display = M.generator ? "" : "none";
-  $("gen").textContent = M.generator
-    ? (M.generator_enabled ? "Источник: генератор Lyria" : "Источник: только записи") + (M.generator_error ? ` · сбой: ${M.generator_error}` : "")
-    : "Генератор не настроен — играют записи";
-  $("gen").disabled = !M.generator;
-
-  // Подсказки
-  // Строки по id: кнопки не пересоздаются каждые 200 мс, иначе нажатие «теряется» между mousedown и mouseup.
-  const box = $("sugg");
-  const ids = new Set(s.suggestions.map(it => String(it.id)));
-  box.querySelectorAll(".item[data-id]").forEach(row => { if (!ids.has(row.dataset.id)) row.remove(); });
-  let empty = box.querySelector(".empty");
-  if (s.suggestions.length) { if (empty) empty.remove(); }
-  else {
-    if (!empty) { empty = document.createElement("div"); empty.className = "empty"; box.appendChild(empty); }
-    empty.textContent = auto ? "Нет подсказок" : "Нет подсказок — AI предлагает здесь музыку, эффекты и новую сцену";
+  // ---- Эфир ----
+  const cur = M.active.music, amb = M.active.ambience;
+  const prog = $("program");
+  prog.className = "mon program " + (!cur ? "silent" : cur.owner === "manual" ? "manual" : "");
+  const lead = $("lead");
+  if (!cur) { lead.className = "badge no"; setText(lead, M.pool_loading ? "ЗАГРУЖАЕТСЯ" : "ТИШИНА"); }
+  else if (cur.owner === "manual") { lead.className = "badge op"; setText(lead, auto ? "ВРУЧНУЮ · ДО НОВОЙ СЦЕНЫ" : "ВРУЧНУЮ"); }
+  else { lead.className = "badge " + (auto ? "ai" : "op"); setText(lead, auto ? "ВЕДЁТ AI" : "ВКЛЮЧИЛ AI · БОЛЬШЕ НЕ МЕНЯЕТ"); }
+  if (cur) {
+    const [title, rest] = splitMusic(cur.label, cur.state);
+    setText($("progTitle"), title); setText($("progSub"), rest);
+  } else { setText($("progTitle"), M.pool_loading ? "загружается…" : "тишина"); setText($("progSub"), ""); }
+  const meta = [];
+  if (cur) {
+    meta.push(cur.source === "none" ? "нет источника — тишина" : cur.source === "generator" ? "генератор Lyria" : "запись пула");
+    if (cur.state.startsWith("pool:")) meta.push(cur.state.slice(5));
+    if (cur.owner !== "manual" && s.music_age != null) meta.push(`выбрал ${mmss(s.music_age)} назад`);
+    if (cur.owner !== "manual" && auto && s.music_hold) meta.push(`<span class="w">замена не раньше ${mmss(s.music_hold)}</span>`);
   }
+  if (M.generator_error) meta.push(`<span class="w">генератор: ${esc(M.generator_error)}</span>`);
+  const metaHtml = meta.map(x => x.startsWith("<span") ? x : esc(x)).join("<span>·</span>");
+  if ($("progMeta").innerHTML !== metaHtml) $("progMeta").innerHTML = metaHtml;
+  setText($("nowAmb"), amb ? amb.label.replace(/\s*\(атмосфера\)$/, "") : "нет");
   const names = Object.fromEntries([...lib.effects, ...lib.music].map(x => [x.id, x.label]));
-  for (const it of s.suggestions) {
+  const fxIds = new Set(lib.effects.map(e => e.id));
+  const fxNow = s.playing.filter(p => fxIds.has(p.effect)).map(p => names[p.effect]);
+  setText($("nowFx"), fxNow.length ? [...new Set(fxNow)].join(", ") : "—");
+  $("releaseBtn").hidden = !(auto && cur && cur.owner === "manual");
+  $("gen").hidden = !M.generator;
+  if (M.generator) setText($("gen"), M.generator_enabled ? "Источник: Lyria" : "Источник: записи");
+  const lastCut = L.scene_cut_last, lastCast = L.scene_cast && L.scene_cast.last;
+  const dipNow = (lastCut && lastCut.action === "dip" && (s.t - lastCut.t) < 6) || (lastCast && lastCast.kind === "dip" && (s.t - lastCast.t) < 12);
+  $("dipbar").classList.toggle("on", !!dipNow);
+
+  // ---- Следом: подсказки (строки по id: кнопки не пересоздаются каждые 200 мс, иначе нажатие теряется) ----
+  const box = $("sugg");
+  const items = [...s.suggestions];
+  const ids = new Set(items.map(it => String(it.id)));
+  box.querySelectorAll(".item[data-id]").forEach(row => { if (!ids.has(row.dataset.id)) row.remove(); });
+  for (const it of items) {
     let row = box.querySelector(`.item[data-id="${it.id}"]`);
     if (!row) {
       row = document.createElement("div");
       row.className = "item " + it.kind;
       row.dataset.id = it.id;
-      const key = { effect: "S", music: "M", music_style: "M", scene_end: "B" }[it.kind];
-      const text = document.createElement("span"); text.className = "grow";
-      const ok = document.createElement("button"); ok.textContent = key ? `Принять (${key})` : "Принять"; ok.dataset.act = "confirm";
-      const no = document.createElement("button"); no.textContent = "Отклонить"; no.dataset.act = "dismiss";
-      row.append(text, ok, no); box.appendChild(row);
+      const k = { effect: "S", music: "M", music_style: "M", scene_end: "B" }[it.kind];
+      row.innerHTML = `<div class="ttl"><b></b><span></span></div><div class="why"></div>
+        <div class="acts"><button class="k grn" data-act="confirm">Принять${k ? `<span class="hk">${k}</span>` : ""}</button><button class="k" data-act="dismiss">Отклонить</button></div>`;
+      box.appendChild(row);
     }
-    const title = it.kind === "scene_end" ? "Отбивка" : it.kind === "music_style" ? "Музыка" : it.kind === "new_scene" ? "Новая сцена" : (names[it.target] || it.target);
+    const title = it.kind === "scene_end" ? "Отбивка" : it.kind === "new_scene" ? "Новая сцена?" : it.kind === "music_style" ? "Музыка: " + genreLabel(it.target.split("/")[0])
+      : it.kind === "music" ? "Музыка: " + (names[it.target] || it.target) : (names[it.target] || it.target);
     const conf = { high: "уверенно", medium: "возможно", low: "сомнительно" }[it.confidence] || it.confidence || "";
-    const html = `<b>${esc(title)}</b>${conf ? " · " + esc(conf) : ""} · ${esc(it.reason)} <span class="help">(${it.ttl} с)</span>`;
-    const text = row.querySelector(".grow");
-    if (text.innerHTML !== html) text.innerHTML = html;
+    setText(row.querySelector(".ttl b"), title);
+    setText(row.querySelector(".ttl span"), (conf ? conf + " · " : "") + Math.ceil(it.ttl) + " с");
+    setText(row.querySelector(".why"), it.reason || "");
   }
-
-  const ab = $("armedBox");
+  let arm = box.querySelector(".item.armed");
   if (s.armed) {
-    ab.style.display = "";
-    const name = (lib.effects.find(e => e.id === s.armed.effect) || {}).label || s.armed.effect;
-    $("armedText").innerHTML = `<b>${esc(name)}</b> · взвёл: ${esc(s.armed.source)}${s.armed.shadow ? " · теневой режим" : ""} · ${s.armed.ttl} с`;
-  } else ab.style.display = "none";
+    if (!arm) {
+      arm = document.createElement("div"); arm.className = "item armed";
+      arm.innerHTML = `<div class="ttl"><b></b><span></span></div><div class="why"></div>
+        <div class="acts"><button class="k grn" data-arm="fire">Сработать<span class="hk">F</span></button><button class="k" data-arm="disarm">Снять</button></div>`;
+      box.prepend(arm);
+    }
+    setText(arm.querySelector(".ttl b"), "Взведён: " + (names[s.armed.effect] || s.armed.effect));
+    setText(arm.querySelector(".ttl span"), Math.ceil(s.armed.ttl) + " с");
+    setText(arm.querySelector(".why"), "сработает по слову-триггеру · взвёл: " + s.armed.source + (s.armed.shadow ? " · теневой режим" : ""));
+  } else if (arm) arm.remove();
+  const n = items.length + (s.armed ? 1 : 0);
+  setText($("prevCount"), n ? `${n} событ.` : "");
+  $("suggEmpty").hidden = !!n;
+  $("nextInfo").hidden = !!n;
+  $("preview").className = "mon preview" + (n ? "" : " idle");
+  // что дальше по музыке и сцене
+  let info;
+  if (!auto) info = ["Ручное управление", "AI только подсказывает. «Автопилот» (A) — вернуть."];
+  else if (dipNow) info = ["Проверяю смену сцены", "через несколько секунд — новая сцена или музыка вернётся"];
+  else if (!B || !B.enabled) info = ["Модель выключена", "музыку по сцене никто не выберет — жанры вручную"];
+  else if (!B.note) info = ["AI слушает новую сцену", "пока звучит нейтральная — выберет, как поймёт"];
+  else if (cur && cur.owner === "manual") info = ["Музыку держите вы", "AI не перебьёт до новой сцены · «Вернуть AI» — отдать"];
+  else if (s.music_hold) info = ["AI держит музыку", `сменить сможет через ${mmss(s.music_hold)}; поворот меняет настроение, не инструмент`];
+  else info = ["AI может сменить музыку", "если сцена повернёт — настроение, не инструмент"];
+  const infoHtml = `<b>${esc(info[0])}</b>${esc(info[1])}`;
+  if ($("nextInfo").innerHTML !== infoHtml) $("nextInfo").innerHTML = infoHtml;
+  $("nextInfo").className = "info" + (!auto || dipNow ? " w" : "");
 
-  // Служебное
-  $("recPill").textContent = s.recording ? "● Запись" : "Без записи";
-  $("recPill").className = "pill " + (s.recording ? "ok" : "");
-  $("recPill").title = s.recording ? "Звук и камера пишутся в " + s.recording : "Звук и камера не пишутся (выбор — «Запуск и устройства»)";
-  $("feed").textContent = `Вход: ${s.input.profile}` + (s.input.error ? " · не открылся" : "");
-  $("feed").title = s.clean_actor_feed ? "Чистый звук актёров" : "Общий микрофон: эффекты AI только подсказками";
-  $("feed").className = "pill " + (s.input.error ? "bad" : (s.input.enabled ? "ok" : ""));
-  const L = s.listen || {};
-  $("camBox").style.display = L.camera ? "" : "none";
-  $("camPill").textContent = !L.camera ? "Камера выкл" : L.camera_error ? "Камера: сбой" : (L.scene_cut_detector === "pixel" ? "Камера · пиксели" : "Камера");
-  $("camPill").className = "pill " + (!L.camera ? "" : L.camera_error || L.scene_cut_error ? "bad" : "ok");
-  $("camPill").title = L.camera_error || L.scene_cut_error || "";
-  $("camErr").textContent = L.camera_error || "";
-  $("camErr").style.display = L.camera_error ? "" : "none";
-  const V = L.camera_view;
-  if (V && !viewDragging) { $("vZoom").value = V.zoom; $("vX").value = V.center[0]; $("vY").value = V.center[1]; $("vZoomV").textContent = Number(V.zoom).toFixed(2) + "×"; }
+  // ---- камера ----
+  $("camOff").hidden = !!L.camera; $("camOff2").hidden = !!L.camera;
+  for (const id of ["camErr", "camErr2"]) { $(id).hidden = !L.camera_error; setText($(id), L.camera_error || ""); }
+  const SC = L.scene_cast;
+  const cutModeTxt = { AUTO: "АВТО", SUGGEST: "ПОДСКАЗКА", OFF: "ВЫКЛ" };
+  setText($("camMode"), L.camera ? " · смена сцены: " + (cutModeTxt[s.scene_cut_mode] || s.scene_cut_mode) : "");
+  $("camEdit").hidden = !(L.camera && SC);
+  setText($("camEdit"), SC && SB0(L) ? "Разметка сцены" : "Разметить сцену");
+  let note = "", ncls = "";
   if (L.camera) {
-    const c = L.scene_cut_last, names = {cut: "монтаж → новая сцена", dip: "похоже на монтаж — приглушила, проверяет", confirm: "монтаж подтверждён → новая сцена",
-      reject: "не монтаж — музыка вернулась", late_cut: "монтаж → новая сцена (с опозданием)", doubt: "сменила сцену, но сомневается", none: "проход — не монтаж"};
-    const ago = c ? Math.max(0, Math.round((s.t || 0) - c.t)) : 0;
-    $("camNote").textContent = c ? `${names[c.action] || c.action} · уверенность ${Math.round(c.p * 100)}% · ${ago} с назад`
-      : "Рамки — люди: зелёная — на сцене, серая — за кулисами, синяя — зритель; жёлтая — чей проход сейчас оценивается.";
-    $("camNote").className = c ? (["cut", "confirm", "late_cut"].includes(c.action) ? "cut" : c.action === "dip" ? "dip" : "help") : "help";
+    const ev = [];
+    if (lastCut) ev.push({ t: lastCut.t, txt: ({ cut: "проход → новая сцена", dip: "похоже на проход — проверяю", confirm: "проход подтверждён → новая сцена",
+      reject: "не монтаж — музыка вернулась", late_cut: "проход → новая сцена (поздно)", doubt: "сменила, но сомневается", none: "проход — не монтаж" }[lastCut.action] || lastCut.action)
+      + ` · ${Math.round(lastCut.p * 100)}%`, cls: ["cut", "confirm", "late_cut"].includes(lastCut.action) ? "cut" : lastCut.action === "dip" ? "dip" : "" });
+    if (lastCast) ev.push({ t: lastCast.t, txt: lastCast.kind === "cut" ? (lastCast.reason === "blackout" ? "после затемнения → новая сцена" : howCut("cast:" + lastCast.reason) + " → новая сцена")
+      : lastCast.kind === "light" ? "свет вернулся" : ({ empty: "сцена опустела — приглушила", blackout: "затемнение", member_returned: "вернулись свои — музыка вернулась" }[lastCast.reason] || lastCast.kind),
+      cls: lastCast.kind === "cut" ? "cut" : lastCast.kind === "dip" ? "dip" : "" });
+    const last = ev.sort((a, b) => b.t - a.t)[0];
+    const ago = last ? Math.max(0, Math.round(s.t - last.t)) : 0;
+    const parts = [];
+    if (SC) parts.push(`на сцене ${SC.on_stage} · состав ${SC.cast}` + (SC.dark ? " · темно" : ""));
+    if (last && ago < 120) { parts.push(`${last.txt}, ${ago} с назад`); if (ago < 20) ncls = last.cls; }
+    note = parts.join(" · ") || "люди в кадре: зелёная — на сцене, серая — кулисы, синяя — зритель";
   }
-  const asrState = { loading: " · загрузка модели…", error: " · ошибка" }[L.asr_state] || "";
-  $("listenPill").textContent = L.enabled && L.asr ? `Слух${asrState}${L.speech ? " · речь" : ""}` : "Слух выкл";
-  $("listenPill").className = "pill " + (L.error ? "bad" : (L.enabled && L.asr ? (L.asr_state === "loading" ? "warn" : "ok") : ""));
-  $("listenPill").title = L.error || "";
-  const B = L.brain;
-  if (B) {
-    $("brainPill").textContent = `Модель · $${B.cost}` + (B.latency_p50 ? ` · ${B.latency_p50} с` : "") + (B.errors ? ` · ошибок ${B.errors}` : "") + (B.stopped_by_budget ? " · БЮДЖЕТ ИСЧЕРПАН" : "") + (B.enabled ? "" : " · выкл");
-    $("brainPill").title = `${B.provider}:${B.model} · запросов ${B.requests}` + (B.last_error ? ` · последняя ошибка: ${B.last_error}` : "");
-    $("brainPill").className = "pill " + (B.stopped_by_budget || B.errors ? "warn" : (B.enabled ? "ok" : ""));
-    $("brainBtn").style.display = ""; $("brainBtn").textContent = B.enabled ? "Модель: выключить" : "Модель: включить";
-    $("note").textContent = (B.note ? "Модель думает, что это: " + B.note : (B.enabled ? "Модель пока не поняла сцену" : "Модель выключена — включить в «Служебном»"))
-      + (B.errors && B.last_error ? ` · ОШИБКА модели: ${B.last_error.replace(/sk-[^\s"',}]*/g, "sk-…").slice(0, 160)}` : "");
-  } else { $("brainPill").textContent = "Модель выкл"; $("brainPill").className = "pill"; $("brainBtn").style.display = "none"; $("note").textContent = ""; }
-  const heard = (L.recent || []).slice().reverse().slice(0, 6);
-  const hhtml = heard.length ? heard.map(r => `<div>${esc(r.text)}</div>`).join("") : `<div class="help">${L.enabled && L.asr ? "пока тихо" : "распознавание речи выключено"}</div>`;
+  setText($("camNote"), note); $("camNote").className = "camtag bl " + ncls; $("camNote").hidden = !L.camera;
+
+  // ---- уровни ----
+  const lv = Object.values(s.input.levels || {});
+  meter("mIn", lv.length ? Math.max(...lv) : null);
+  meter("mSpeech", L.speech ? -6 : null);
+  const P = O.peaks || {};
+  meter("mMusic", P.music); meter("mFx", Math.max(P.sfx ?? -90, P.sting ?? -90)); meter("mAmb", P.ambience); meter("mOut", P.master);
+  setText($("mfoot"), `лимитер ${O.limited_blocks} · сбоев ${O.xruns}`);
+
+  // ---- модель и речь ----
+  const noteEl = $("note");
+  if (B && B.errors && B.last_error && (!B.note)) { noteEl.className = "err"; setText(noteEl, "Ошибка модели: " + B.last_error.replace(/sk-[^\s"',}]*/g, "sk-…").slice(0, 200)); }
+  else { noteEl.className = ""; setText(noteEl, B ? (B.note || (B.enabled ? "пока не поняла сцену" : "модель выключена")) : "модель не настроена"); }
+  const heard = (L.recent || []).slice().reverse().slice(0, 3);
+  const hhtml = heard.length ? heard.map(r => `<div>— ${esc(r.text)}</div>`).join("") : `<div>${L.enabled && L.asr ? "пока тихо" : "распознавание речи выключено"}</div>`;
   if ($("heard").innerHTML !== hhtml) $("heard").innerHTML = hhtml;
-  if (document.activeElement !== $("cutMode")) $("cutMode").value = s.scene_cut_mode;
-  if (document.activeElement !== $("castMode") && s.scene_cast_mode) $("castMode").value = s.scene_cast_mode;
-  const SB = L.stage_bounds, SC = L.scene_cast;
-  $("stageBox").style.display = L.camera && SC ? "" : "none";
+
+  // ---- кнопки: подсветка ----
+  const sugTargets = new Set(s.suggestions.filter(x => x.kind === "effect").map(x => x.target));
+  const playingFx = new Set(s.playing.map(p => p.effect));
+  document.querySelectorAll("[data-effect]").forEach(b => {
+    const id = b.dataset.effect;
+    b.classList.toggle("red", playingFx.has(id));
+    b.classList.toggle("grn", !playingFx.has(id) && (sugTargets.has(id) || (s.armed && s.armed.effect === id)));
+    b.classList.toggle("pulse", !!(s.armed && s.armed.effect === id));
+  });
+  const activeIds = new Set(Object.values(M.active).map(a => a.state));
+  document.querySelectorAll("[data-music]").forEach(b => b.classList.toggle("amb", activeIds.has(b.dataset.music)));
+  const curGenre = genreOf(cur && cur.state) || genreOf(M.pool_loading);
+  const byAi = cur && cur.owner !== "manual";
+  const sugGenres = new Set(s.suggestions.filter(x => x.kind === "music_style").map(x => x.target.split("/")[0]));
+  document.querySelectorAll("[data-pool]").forEach(b => {
+    const g = b.dataset.pool, on = g === curGenre;
+    b.classList.toggle("red", on && !!byAi);
+    b.classList.toggle("amb", on && !byAi);
+    b.classList.toggle("grn", !on && sugGenres.has(g));
+    const l = b.nextElementSibling, info = (lib.pool || []).find(x => x.genre === g);
+    if (!l || !info) return;
+    let txt = info.available ? `${info.available} мелод.` : "нет записей", cls = "lbl";
+    if (on && cur) { const rest = splitMusic(cur.label, cur.state)[1]; txt = (byAi ? "AI · " : "вы · ") + (rest.split(",")[0] || ""); cls = "lbl " + (byAi ? "red" : "amb"); }
+    else if (on && M.pool_loading) { txt = "загружается…"; cls = "lbl amb"; }
+    else if (sugGenres.has(g)) { txt = "AI предлагает"; cls = "lbl grn"; }
+    setText(l, txt); if (l.className !== cls) l.className = cls;
+  });
+
+  // ---- переход ----
+  const mb = $("modeBtn");
+  mb.className = "k big " + (auto ? "grn" : "amb");
+  mb.innerHTML = (auto ? "Автопилот" : "Ручное") + `<span class="sub2">${auto ? "AI ведёт · нажать — взять" : "AI подсказывает · вернуть"}</span><span class="hk">A</span>`;
+  $("undoCut").disabled = !s.can_undo_cut;
+  $("undoCut").className = "k big" + (s.can_undo_cut ? " amb" : "");
+  setText($("undoLeft"), s.can_undo_cut ? `ещё ${mmss(s.undo_cut_left)}` : "камера ошиблась");
+  $("cutModes").hidden = !L.camera;
+  const castMode = SC ? s.scene_cast_mode : null;
+  document.querySelectorAll("[data-cut]").forEach(b => b.className = "k" + (b.dataset.cut === s.scene_cut_mode ? (s.scene_cut_mode === "OFF" ? " amb" : " grn") : ""));
+  setText($("cutSub"), castMode && castMode !== s.scene_cut_mode ? `состав: ${cutModeTxt[castMode].toLowerCase()}` : (SC ? "проход + состав" : "проход"));
+  document.querySelectorAll("[data-cut1]").forEach(b => b.className = "k" + (b.dataset.cut1 === s.scene_cut_mode ? " grn" : ""));
+  $("castRow").hidden = !SC;
+  document.querySelectorAll("[data-cast]").forEach(b => b.className = "k" + (b.dataset.cast === castMode ? " grn" : ""));
+  document.querySelectorAll("[data-fx]").forEach(b => b.className = "k" + ((b.dataset.fx === "1") === !!s.effects_auto ? (s.effects_auto ? " grn" : " amb") : ""));
+  $("brainModes").hidden = !B;
+  if (B) {
+    setText($("brainSub"), B.model || B.provider);
+    document.querySelectorAll("[data-brain]").forEach(b => b.className = "k" + ((b.dataset.brain === "1") === !!B.enabled ? (B.enabled ? " grn" : " amb") : ""));
+    setText($("brainInfo"), `${B.provider}:${B.model} · запросов ${B.requests} · ошибок ${B.errors} · расход $${B.cost} из $${B.budget}` + (B.latency_p50 ? ` · ответ ${B.latency_p50} с` : "")
+      + (B.last_error ? ` · последняя ошибка: ${B.last_error.replace(/sk-[^\s"',}]*/g, "sk-…")}` : ""));
+  }
+
+  // ---- лента сцен: последние 6 закрытых + текущая ----
+  renderScenes(s);
+
+  // ---- площадка ----
+  const SB = L.stage_bounds;
+  $("stageCard").hidden = !(L.camera && SC);
+  $("setupWarn").textContent = L.camera_error ? " ●" : "";
   if (SB) { $("floorClear").hidden = !SB.floor; $("boundsSliders").hidden = !!SB.floor; }
   if (SB && !boundsDragging) {
     $("bLt").value = SB.left[0]; $("bLb").value = SB.left[1]; $("bRt").value = SB.right[0]; $("bRb").value = SB.right[1];
     $("bFl").value = SB.front ? SB.front[0] : 1; $("bFr").value = SB.front ? SB.front[1] : 1;
   }
-  if (SC) {
-    const why = {empty: "сцена опустела — музыка приглушена", blackout: "затемнение", member_returned: "вернулись свои — музыка вернулась",
-      self_cut: "самомонтаж → новая сцена", full_swap: "сменилась вся компания → новая сцена"};
-    const c = SC.last, ago = c ? Math.max(0, Math.round((s.t || 0) - c.t)) : 0;
-    const what = !c ? "" : c.kind === "cut" ? (c.reason === "blackout" ? "после затемнения → новая сцена" : why[c.reason] || "новая сцена")
-      : c.kind === "light" ? "свет вернулся" : (why[c.reason] || why[c.kind] || c.kind);
-    $("castNote").textContent = `На сцене: ${SC.on_stage} · в составе: ${SC.cast}` + (SC.dark ? " · темно" : "")
-      + (SC.reid && SC.reid !== "работает" ? ` · узнавание: ${SC.reid}` : "")
-      + (c && ago < 120 ? ` · ${what}, ${ago} с назад` : "");
-    $("castNote").className = c && ago < 30 ? (c.kind === "cut" ? "cut" : c.kind === "dip" ? "dip" : "help") : "help";
-  }
+  if (SC) setText($("castNote"), `на сцене ${SC.on_stage} · состав ${SC.cast}` + (SC.reid ? ` · узнавание: ${SC.reid}` : ""));
+  const V = L.camera_view;
+  if (V && !viewDragging) { $("vZoom").value = V.zoom; $("vX").value = V.center[0]; $("vY").value = V.center[1]; setText($("vZoomV"), Number(V.zoom).toFixed(2) + "×"); }
 
-  const m = $("meters"); m.innerHTML = "";
-  if (!s.input.enabled) m.innerHTML = '<div class="help">Вход выключен</div>';
-  if (s.input.error) m.innerHTML = `<div class="help" style="color:var(--danger)">Вход не открылся: ${esc(s.input.error)}. Пульт работает, запись входа не идёт.</div>`;
-  for (const [name, db] of Object.entries(s.input.levels)) {
+  // ---- журнал: входы ----
+  setText($("inProfile"), s.input.profile);
+  const m = $("meters");
+  let mh = "";
+  if (!s.input.enabled) mh = '<div class="help">Вход выключен</div>';
+  if (s.input.error) mh = `<div class="help" style="color:var(--red2)">Вход не открылся: ${esc(s.input.error)}. Пульт работает, запись входа не идёт.</div>`;
+  for (const [name, db] of Object.entries(s.input.levels || {})) {
     const pct = Math.max(0, Math.min(100, (db + 60) / 60 * 100));
-    m.insertAdjacentHTML("beforeend", `<div class="meter"><span>${esc(name)}</span><span class="lvl"><i style="width:${pct}%"></i></span><span>${db} дБ</span></div>`);
+    mh += `<div class="inm"><span>${esc(name)}</span><span class="lv"><i style="width:${pct}%"></i></span><span>${db} дБ</span></div>`;
   }
+  if (m.innerHTML !== mh) m.innerHTML = mh;
+}
+
+function renderScenes(s) {
+  const box = $("scenes");
+  const done = (s.scenes || []).slice(-6);
+  const cells = done.map(x => {
+    const g = genreOf(x.music_state);
+    return { cls: "scn" + (x.false_cut ? " false" : ""), color: GENRE_COLOR[g] || "#5d6670",
+      title: `${x.id} · ${g ? genreLabel(g) : (x.music ? x.music.split(",")[0] : "тишина")}`,
+      sub: `${mmss(x.t_end - x.t_start)} · ${howCut(x.end)}`,
+      tip: (x.music || "без музыки") + (x.owner === "manual" ? " (вручную)" : "") + ` · началась: ${howCut(x.start)}` };
+  });
+  const cur = s.music.active.music, g = genreOf(cur && cur.state);
+  cells.push({ cls: "scn now" + (s.scene_false_cut ? " false" : ""), color: GENRE_COLOR[g] || "#5d6670",
+    title: `${s.scene_id} · ${g ? genreLabel(g) : "—"} · сейчас`, sub: `${mmss(s.show_age - s.scene_t_start)} · началась: ${howCut(s.scene_start)}`, tip: cur ? cur.label : "" });
+  while (cells.length < 7) cells.unshift({ cls: "scn empty", color: "transparent", title: "", sub: "", tip: "" });
+  const html = '<span class="sec" style="display:flex;align-items:center">Сцены</span>' + cells.map(c =>
+    `<div class="${c.cls}" title="${esc(c.tip)}"><div class="bar" style="background:${c.color}"></div><b>${esc(c.title)}</b><span>${esc(c.sub)}</span></div>`).join("");
+  if (box.innerHTML !== html) box.innerHTML = html;
 }
 
 function connect() {
   ws = new WebSocket(`ws://${location.host}/ws`);
   ws.onopen = () => {
-    $("conn").textContent = "На связи"; $("conn").className = "pill ok";
+    led("ledConn", "ok", "СВЯЗЬ", "пульт на связи с программой");
     // Программу могли перезапустить с другим реестром — библиотеку перечитываем при каждом подключении.
     loadLibrary().catch((e) => log("Библиотека не загрузилась: " + e.message));
   };
-  ws.onclose = () => { $("conn").textContent = "Нет связи с программой"; $("conn").className = "pill bad"; setTimeout(connect, 1000); };
+  ws.onclose = () => { led("ledConn", "bad", "НЕТ СВЯЗИ", "программа не отвечает — переподключаюсь"); setTimeout(connect, 1000); };
   ws.onmessage = (ev) => {
     const msg = JSON.parse(ev.data);
     if (msg.type === "state") render(msg);
-    else if (msg.type === "reply") log(JSON.stringify(msg));
+    else if (msg.type === "reply") {
+      log(JSON.stringify(msg));
+      if (msg.error) toast("Ошибка: " + msg.error);
+      else if (msg.blocked_by) toast(`Не выполнено: ${msg.blocked_by}`);
+    }
   };
 }
 
-// приближение камеры: ползунки шлют настройку не чаще 8 раз в секунду
+// ---- кадр камеры: раз в секунду, только видимый (на «Площадке» при настройке — чаще) ----
+setInterval(() => {
+  if (!state || !state.listen || !state.listen.camera) return;
+  const img = tab === "show" ? $("cam") : tab === "setup" ? $("camSetup") : null;
+  if (img && (viewDragging || Date.now() % 1000 < 260)) img.src = "/camera.png?t=" + Date.now();
+}, 250);
+
+// ---- приближение камеры: не чаще 8 раз в секунду ----
 let viewDragging = false, viewTimer = null;
 function sendView() {
-  $("vZoomV").textContent = Number($("vZoom").value).toFixed(2) + "×";
+  setText($("vZoomV"), Number($("vZoom").value).toFixed(2) + "×");
   if (viewTimer) return;
   viewTimer = setTimeout(() => { viewTimer = null; send({ cmd: "camera_view", zoom: +$("vZoom").value, cx: +$("vX").value, cy: +$("vY").value }); }, 120);
 }
@@ -485,7 +872,46 @@ for (const id of ["vZoom", "vX", "vY"]) {
   $(id).addEventListener("change", () => { sendView(); setTimeout(() => { viewDragging = false; }, 400); });
 }
 $("vReset").onclick = () => { $("vZoom").value = 1; $("vX").value = 0.5; $("vY").value = 0.5; sendView(); };
-// запуск и устройства: списки — с компьютера, выбор — в config/launch.json, применяется перезапуском
+
+// ---- граница сцены ----
+let boundsDragging = false, boundsTimer = null;
+function boundsNow() { return { left: [+$("bLt").value, +$("bLb").value], right: [+$("bRt").value, +$("bRb").value], front: [+$("bFl").value, +$("bFr").value] }; }
+function sendBounds() {
+  if (boundsTimer) return;
+  boundsTimer = setTimeout(() => { boundsTimer = null; send({ cmd: "stage_bounds", ...boundsNow() }); }, 120);
+}
+for (const id of ["bLt", "bLb", "bRt", "bRb", "bFl", "bFr"]) {
+  $(id).addEventListener("input", () => { boundsDragging = true; viewDragging = true; sendBounds(); });
+  $(id).addEventListener("change", () => { sendBounds(); setTimeout(() => { boundsDragging = false; viewDragging = false; }, 400); });
+}
+$("bReset").onclick = () => { for (const [id, v] of [["bLt", 0], ["bLb", 0], ["bRt", 1], ["bRb", 1], ["bFl", 1], ["bFr", 1]]) $(id).value = v; sendBounds(); };
+// пол сцены: 4 клика по кадру (кадр приближенный — переводим в доли всего кадра, как crop_zoom)
+const CORNERS = ["передний левый", "передний правый", "задний правый", "задний левый"];
+let floorPick = null;
+function floorCancel(msg) { floorPick = null; $("bigcam").classList.remove("picking"); viewDragging = false; if (msg) setText($("floorNote"), msg); }
+$("floorBtn").onclick = () => { floorPick = []; $("bigcam").classList.add("picking"); viewDragging = true;
+  setText($("floorNote"), "Кликните по кадру угол 1 из 4: " + CORNERS[0] + " (Esc — отмена)"); };
+$("camEdit").onclick = () => { showTab("setup"); if (!(state && SB0(state.listen))) $("floorBtn").click(); };
+function SB0(L) { const b = L && L.stage_bounds; return !!(b && (b.floor || b.left[0] > 0 || b.left[1] > 0 || b.right[0] < 1 || b.right[1] < 1 || (b.front && b.front[0] < 1))); }
+$("floorClear").onclick = () => send({ cmd: "stage_bounds", ...boundsNow(), floor: null });
+$("camSetup").addEventListener("click", (e) => {
+  if (!floorPick) return;
+  const img = $("camSetup"), r = img.getBoundingClientRect();
+  // картинка вписана (object-fit: contain) — учитываем поля
+  const nw = img.naturalWidth || 16, nh = img.naturalHeight || 9, sc = Math.min(r.width / nw, r.height / nh);
+  const w = nw * sc, h = nh * sc, ox = (r.width - w) / 2, oy = (r.height - h) / 2;
+  const fx = (e.clientX - r.left - ox) / w, fy = (e.clientY - r.top - oy) / h;
+  if (fx < 0 || fx > 1 || fy < 0 || fy > 1) return;
+  const V = (state && state.listen && state.listen.camera_view) || { zoom: 1, center: [0.5, 0.5] };
+  const s = 1 / Math.max(1, V.zoom), clamp = (a, lo, hi) => Math.min(hi, Math.max(lo, a));
+  const x0 = clamp(V.center[0] - s / 2, 0, 1 - s), y0 = clamp(V.center[1] - s / 2, 0, 1 - s);
+  floorPick.push([+(x0 + fx * s).toFixed(4), +(y0 + fy * s).toFixed(4)]);
+  if (floorPick.length < 4) { setText($("floorNote"), `Кликните угол ${floorPick.length + 1} из 4: ${CORNERS[floorPick.length]} (Esc — отмена)`); return; }
+  send({ cmd: "stage_bounds", ...boundsNow(), floor: floorPick });
+  floorCancel("Пол сцены отмечен: на кадре — четырёхугольник, голубой край — передний. Не так — отметьте заново.");
+});
+
+// ---- запуск и устройства: списки — с компьютера, выбор — в config/launch.json, применяется перезапуском ----
 let launchInfo = null;
 function fillSelect(id, items, value) {
   const el = $(id); el.innerHTML = "";
@@ -494,8 +920,8 @@ function fillSelect(id, items, value) {
   else if (value) { const o = document.createElement("option"); o.value = value; o.textContent = value + " (сейчас; не найдено)"; el.appendChild(o); el.value = value; }
 }
 async function loadLaunch() {
-  $("lNote").textContent = "Ищу камеры и звук…";
-  try { launchInfo = await (await fetch("/api/launch")).json(); } catch (e) { $("lNote").textContent = "Не получилось: программа не отвечает"; return; }
+  setText($("lNote"), "Ищу камеры и звук…");
+  try { launchInfo = await (await fetch("/api/launch")).json(); } catch (e) { setText($("lNote"), "Не получилось: программа не отвечает"); return; }
   const O = launchInfo.options, C = { ...launchInfo.saved, ...launchInfo.current };
   fillSelect("lCamera", [["off", "выключена"], ...O.cameras.map(n => [n, n])], (C.camera || "off").replace(/\s*\[uid:[^\]]*\]\s*$/, ""));
   fillSelect("lInput", O.inputs.map(p => [p.id, `${p.id} — ${p.name}`]), C.input || "");
@@ -504,79 +930,50 @@ async function loadLaunch() {
   fillSelect("lBrain", O.brain.map(a => [a.id, a.name, a.ok, a.why]), C.brain || "");
   fillSelect("lMusic", O.music.map(a => [a.id, a.name, a.ok, a.why]), C.music || "");
   fillSelect("lRecord", (O.record || []).map(a => [a.id, a.name]), C.record || (launchInfo.recording ? "on" : "off"));
-  $("lFound").textContent = O.input_devices.length ? "Найдены входы звука: " + O.input_devices.join(", ") : "Входы звука не найдены.";
-  $("lNote").textContent = launchInfo.can_restart ? "" : "Перезапуск с пульта недоступен: выбор сохранится до следующего запуска.";
+  setText($("lFound"), O.input_devices.length ? "Найдены входы звука: " + O.input_devices.join(", ") : "Входы звука не найдены.");
+  setText($("lNote"), launchInfo.can_restart ? "" : "Перезапуск с пульта недоступен: выбор сохранится до следующего запуска.");
 }
-$("launchBox").addEventListener("toggle", () => { if ($("launchBox").open && !launchInfo) loadLaunch(); });
 $("lRefresh").onclick = loadLaunch;
 $("lApply").onclick = async () => {
   const settings = { camera: $("lCamera").value, input: $("lInput").value, output: $("lOutput").value,
     asr: $("lAsr").value, brain: $("lBrain").value, music: $("lMusic").value, record: $("lRecord").value };
-  $("lNote").textContent = "Сохраняю…";
+  setText($("lNote"), "Сохраняю…");
   try {
     const r = await fetch("/api/launch", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ settings, restart: true }) });
     const d = await r.json();
-    if (!r.ok) { $("lNote").textContent = "Не сохранилось: " + (d.error || r.status); return; }
-    $("lNote").textContent = d.restarting ? "Сохранено. Программа перезапускается — пульт переподключится сам…" : "Сохранено: применится при следующем запуске.";
+    if (!r.ok) { setText($("lNote"), "Не сохранилось: " + (d.error || r.status)); return; }
+    setText($("lNote"), d.restarting ? "Сохранено. Программа перезапускается — пульт переподключится сам…" : "Сохранено: применится при следующем запуске.");
     launchInfo = null;
-  } catch (e) { $("lNote").textContent = "Не сохранилось: программа не отвечает"; }
+  } catch (e) { setText($("lNote"), "Не сохранилось: программа не отвечает"); }
 };
 
-// граница сцены: так же, не чаще 8 раз в секунду
-let boundsDragging = false, boundsTimer = null;
-function sendBounds() {
-  if (boundsTimer) return;
-  boundsTimer = setTimeout(() => { boundsTimer = null; send({ cmd: "stage_bounds", left: [+$("bLt").value, +$("bLb").value],
-    right: [+$("bRt").value, +$("bRb").value], front: [+$("bFl").value, +$("bFr").value] }); }, 120);
-}
-for (const id of ["bLt", "bLb", "bRt", "bRb", "bFl", "bFr"]) {
-  $(id).addEventListener("input", () => { boundsDragging = true; viewDragging = true; sendBounds(); });
-  $(id).addEventListener("change", () => { sendBounds(); setTimeout(() => { boundsDragging = false; viewDragging = false; }, 400); });
-}
-$("bReset").onclick = () => { for (const [id, v] of [["bLt", 0], ["bLb", 0], ["bRt", 1], ["bRb", 1], ["bFl", 1], ["bFr", 1]]) $(id).value = v; sendBounds(); };
-$("castMode").onchange = (e) => send({ cmd: "scene_cast_mode", mode: e.target.value });
-// пол сцены: 4 клика по кадру (кадр приближенный — переводим в доли всего кадра, как crop_zoom)
-const CORNERS = ["передний левый", "передний правый", "задний правый", "задний левый"];
-let floorPick = null;
-function boundsNow() { return { left: [+$("bLt").value, +$("bLb").value], right: [+$("bRt").value, +$("bRb").value], front: [+$("bFl").value, +$("bFr").value] }; }
-$("floorBtn").onclick = () => { floorPick = []; $("cam").style.cursor = "crosshair"; viewDragging = true;
-  $("floorNote").textContent = "Кликните угол 1 из 4: " + CORNERS[0] + " (Esc — отмена)"; };
-$("floorClear").onclick = () => send({ cmd: "stage_bounds", ...boundsNow(), floor: null });
-addEventListener("keydown", (e) => { if (e.key === "Escape" && floorPick) { floorPick = null; $("cam").style.cursor = ""; viewDragging = false; $("floorNote").textContent = "Отменено."; } });
-$("cam").addEventListener("click", (e) => {
-  if (!floorPick) return;
-  const r = $("cam").getBoundingClientRect(), V = (state && state.listen && state.listen.camera_view) || { zoom: 1, center: [0.5, 0.5] };
-  const s = 1 / Math.max(1, V.zoom), clamp = (a, lo, hi) => Math.min(hi, Math.max(lo, a));
-  const x0 = clamp(V.center[0] - s / 2, 0, 1 - s), y0 = clamp(V.center[1] - s / 2, 0, 1 - s);
-  floorPick.push([+(x0 + (e.clientX - r.left) / r.width * s).toFixed(4), +(y0 + (e.clientY - r.top) / r.height * s).toFixed(4)]);
-  if (floorPick.length < 4) { $("floorNote").textContent = `Кликните угол ${floorPick.length + 1} из 4: ${CORNERS[floorPick.length]} (Esc — отмена)`; return; }
-  send({ cmd: "stage_bounds", ...boundsNow(), floor: floorPick });
-  floorPick = null; $("cam").style.cursor = ""; viewDragging = false;
-  $("floorNote").textContent = "Пол сцены отмечен: на кадре — четырёхугольник, голубой край — передний. Не так — отметьте заново.";
-});
-// окно камеры: кадр раз в секунду (только когда камера включена)
-setInterval(() => { if ($("camBox").style.display !== "none" && (viewDragging || Date.now() % 1000 < 260)) $("cam").src = "/camera.png?t=" + Date.now(); }, 250);
-$("modeBtn").onclick = () => send({ cmd: "automation", enabled: !(state && state.automation) });
-$("fxAuto").onclick = () => send({ cmd: "effects_auto", enabled: !(state && state.effects_auto) });
-$("newScene").onclick = () => { send({ cmd: "new_scene", hint: $("hint").value }); $("hint").value = ""; };
-$("stopAi").onclick = () => send({ cmd: "stop_ai" });
+// ---- кнопки ----
+$("modeBtn").onclick = () => { flash($("modeBtn")); send({ cmd: "automation", enabled: !(state && state.automation) }); };
+$("newScene").onclick = () => { flash($("newScene")); send({ cmd: "new_scene", hint: $("hint").value }); $("hint").value = ""; };
 $("undoCut").onclick = () => { flash($("undoCut")); send({ cmd: "undo_scene_cut" }); };
-$("stopAll").onclick = () => send({ cmd: "stop_all" });
+$("stopAi").onclick = () => { flash($("stopAi")); send({ cmd: "stop_ai" }); };
+$("stopAll").onclick = () => { flash($("stopAll")); send({ cmd: "stop_all" }); };
 $("releaseBtn").onclick = () => send({ cmd: "release_music" });
-$("musicStop").onclick = () => send({ cmd: "stop_channel", channel: "music" });
-$("ambStop").onclick = () => send({ cmd: "stop_channel", channel: "ambience" });
+$("musicStop").onclick = () => { flash($("musicStop")); send({ cmd: "stop_channel", channel: "music" }); };
 $("gen").onclick = () => send({ cmd: "generator", enabled: !(state && state.music.generator_enabled) });
-$("mark").onclick = () => { flash($("mark")); send({ cmd: "mark" }); };
-$("fireBtn").onclick = () => send({ cmd: "fire" });
-$("disarmBtn").onclick = () => send({ cmd: "disarm" });
-$("brainBtn").onclick = () => send({ cmd: "brain", enabled: !(state && state.listen.brain && state.listen.brain.enabled) });
-$("cutMode").onchange = (e) => send({ cmd: "scene_cut_mode", mode: e.target.value });
-$("sugg").addEventListener("click", (ev) => {
-  const b = ev.target.closest("button[data-act]"), row = b && b.closest(".item[data-id]");
-  if (row) send({ cmd: b.dataset.act, id: Number(row.dataset.id) });
+$("mark").onclick = () => { flash($("mark")); send({ cmd: "mark" }); toast("Отметка записана в журнал"); };
+document.querySelectorAll("[data-cut]").forEach(b => b.onclick = () => {
+  send({ cmd: "scene_cut_mode", mode: b.dataset.cut });
+  if (state && state.listen && state.listen.scene_cast) send({ cmd: "scene_cast_mode", mode: b.dataset.cut });  // один переключатель — оба детектора
 });
+document.querySelectorAll("[data-cut1]").forEach(b => b.onclick = () => send({ cmd: "scene_cut_mode", mode: b.dataset.cut1 }));
+document.querySelectorAll("[data-cast]").forEach(b => b.onclick = () => send({ cmd: "scene_cast_mode", mode: b.dataset.cast }));
+document.querySelectorAll("[data-fx]").forEach(b => b.onclick = () => send({ cmd: "effects_auto", enabled: b.dataset.fx === "1" }));
+document.querySelectorAll("[data-brain]").forEach(b => b.onclick = () => send({ cmd: "brain", enabled: b.dataset.brain === "1" }));
+$("sugg").addEventListener("click", (ev) => {
+  const b = ev.target.closest("button"); if (!b) return;
+  if (b.dataset.arm) { send({ cmd: b.dataset.arm }); return; }
+  const row = b.closest(".item[data-id]");
+  if (row && b.dataset.act) send({ cmd: b.dataset.act, id: Number(row.dataset.id) });
+});
+$("hint").addEventListener("keydown", (ev) => { if (ev.key === "Enter") { ev.preventDefault(); $("newScene").click(); $("hint").blur(); } });
 
-// Клавиша по физическому положению (ev.code): при русской раскладке ev.key — «ч», а не «x».
+// ---- клавиши: по физическому положению (ev.code) — при русской раскладке ev.key — «ч», а не «x» ----
 function keyOf(ev) {
   let m = /^Key([A-Z])$/.exec(ev.code || "");
   if (m) return m[1].toLowerCase();
@@ -585,16 +982,15 @@ function keyOf(ev) {
   if (ev.code === "Period") return ".";
   return (ev.key || "").toLowerCase();
 }
-
 document.addEventListener("keydown", (ev) => {
-  if (ev.target.tagName === "SELECT") return;
-  if (ev.target.tagName === "INPUT") { if (ev.key === "Enter") $("newScene").click(); return; }
+  if (ev.key === "Escape" && floorPick) { ev.preventDefault(); floorCancel("Отменено."); return; }  // отмена отметки пола — не «Стоп всё»
+  if (ev.target.tagName === "SELECT" || ev.target.tagName === "INPUT") { if (ev.key === "Escape") ev.target.blur(); return; }
   if (ev.metaKey || ev.ctrlKey || ev.altKey || ev.repeat) return;
   const k = keyOf(ev);
   const actions = {
     escape: () => $("stopAll").click(), x: () => $("stopAi").click(), n: () => $("newScene").click(),
-    z: () => $("undoCut").click(),
-    a: () => $("modeBtn").click(), ".": () => $("mark").click(), f: () => $("fireBtn").click(),
+    z: () => $("undoCut").click(), a: () => $("modeBtn").click(), ".": () => $("mark").click(),
+    f: () => send({ cmd: "fire" }),
     s: () => send({ cmd: "confirm_kind", kind: "effect" }),
     m: () => send({ cmd: "confirm_kind", kind: "music" }),
     b: () => send({ cmd: "confirm_kind", kind: "scene_end" }),

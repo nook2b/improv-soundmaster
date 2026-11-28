@@ -270,6 +270,9 @@ class Mixer:
         self.events: deque[MixerEvent] = deque()
         self.playing: frozenset[tuple[int, str, str, str]] = frozenset()  # снимок для других потоков
         self.limited_blocks = 0
+        # Пики по шинам и на выходе — для индикаторов пульта: callback только берёт максимум,
+        # пульт забирает накопленное take_peaks() (замена словаря целиком, без блокировок).
+        self.peaks: dict[str, float] = self._zero_peaks()
         self._cmds: deque[Callable[[], None]] = deque()
         self._ids = itertools.count(1)
 
@@ -328,6 +331,14 @@ class Mixer:
     def stop_all(self, fade: float = 0.03) -> None:
         self.stop(fade=fade)
 
+    def _zero_peaks(self) -> dict[str, float]:
+        return {**{b: 0.0 for b in self.buses}, "master": 0.0}
+
+    def take_peaks(self) -> dict[str, float]:
+        """Пики с прошлого вызова, дБFS (−90 — тишина), по шинам и «master» (после лимитера)."""
+        old, self.peaks = self.peaks, self._zero_peaks()
+        return {k: round(20 * float(np.log10(max(v, 3.2e-5))), 1) for k, v in old.items()}
+
     def set_bus_gain_db(self, bus: str, db: float) -> None:
         g = db_to_gain(db)
         self._cmds.append(lambda: self.bus_gain.__setitem__(bus, g))
@@ -364,11 +375,17 @@ class Mixer:
 
         active_buses = {v.bus for v in self.voices if not v.done}
         alpha = min(1.0, n / max(1.0, self.duck_time * self.sample_rate))
+        pk = self.peaks
         for b, cfg in self.buses.items():
             target = db_to_gain(cfg.duck_db) if any(d in active_buses for d in cfg.duck_under) else 1.0
             self.duck_env[b] += (target - self.duck_env[b]) * alpha
             if bus_out[b] is not None:
-                out += bus_out[b] * (self.bus_gain[b] * self.duck_env[b])
+                g = self.bus_gain[b] * self.duck_env[b]
+                out += bus_out[b] * g
+                if n:
+                    p = float(np.abs(bus_out[b]).max()) * g
+                    if p > pk.get(b, 0.0):
+                        pk[b] = p
 
         if self.master_gain != 1.0:
             out *= self.master_gain
@@ -376,6 +393,9 @@ class Mixer:
         if peak > self.ceiling:
             out *= self.ceiling / peak
             self.limited_blocks += 1
+            peak = self.ceiling
+        if peak > pk.get("master", 0.0):
+            pk["master"] = peak
 
         alive = []
         for v in self.voices:
