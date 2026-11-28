@@ -44,33 +44,42 @@ sounds:
   phone_vibrate:
     label: Вибрация телефона
     seconds: 3
+    # раунд 2: первые были тихие и неразборчивые
     variants:
-      - smartphone vibrating on a wooden table, two buzzes
-      - phone vibrating in a pocket, muffled buzzing
+      - loud clear smartphone vibration buzzing on a hard wooden table, three short rattling buzzes
+      - phone vibrating and rattling on a glass table, bzzz bzzz
+      - mobile phone vibration alert on a desk, two long buzzes, close
+      - phone vibrating on a table and slowly sliding, rattling buzz
 
   camera_shutter:
     label: Затвор
-    seconds: 1
+    seconds: 2
+    # раунд 2 (Иван): «не похоже на фотоаппарат, нужен щелчок плюс вспышка»
     variants:
-      - single DSLR camera shutter click
-      - old film camera shutter click with winding lever
-      - instant photo camera click and whir
+      - camera shutter click followed by a photo flash firing and its high-pitched recharge whine
+      - press photographer camera, sharp shutter click and flash pop
+      - vintage flashbulb pop with a camera shutter click
+      - point-and-shoot camera taking a photo, shutter click, flash pop, then electronic flash charging whine
 
   hit:
     label: Удар
-    seconds: 1
+    seconds: 1.5
+    # раунд 2: первые не подошли
     variants:
-      - single cartoon-style punch hit, comedic
-      - realistic body punch impact
-      - slap on the face, single sharp slap
+      - classic movie punch sound effect, whoosh and heavy meaty punch impact
+      - slapstick comedy punch, quick swish and cartoon bonk
+      - stage combat face punch, sharp thwack
+      - kung fu movie punch, fast whoosh and snappy hit
 
   fall:
     label: Падение
-    seconds: 2
+    seconds: 2.5
+    # раунд 2: первые не подошли
     variants:
-      - person falling down on a wooden floor, body thud
-      - comedic fall with things clattering
-      - heavy object dropping on the floor, single thud
+      - person tripping and falling flat on a wooden stage floor, loud body thump
+      - cartoon slapstick fall, comedic slide whistle down then a crash
+      - person falling down a few steps, tumbling thuds
+      - someone collapsing onto a wooden floor with a heavy thud and a groan-free impact
 
   magic:
     label: Магия
