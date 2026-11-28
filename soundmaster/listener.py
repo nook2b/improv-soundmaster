@@ -133,14 +133,15 @@ class Listener:
             self.scheduler.on_transcript(tr)
 
     # ---- кадры -------------------------------------------------------------------------
-    def feed_frame(self, t: float, rgb: np.ndarray) -> None:
+    def feed_frame(self, t: float, rgb: np.ndarray, full: np.ndarray | None = None) -> None:
+        """full — полный кадр камеры (вдвое крупнее): из него вырезки людей для узнавания по внешности."""
         self.last_frame = (t, rgb)
         if self.scheduler:
             self.scheduler.on_frame(t, rgb)
         if self.cut_worker:
-            self.cut_worker.submit(t, rgb)
+            self.cut_worker.submit(t, rgb, full)
         elif isinstance(self.scenecut, PeopleCutDetector):
-            evs = self.scenecut.push(t, rgb)
+            evs = self.scenecut.push(t, rgb, full)
             if evs:
                 self._post(self._on_people_cut, evs)
         elif self.scenecut:

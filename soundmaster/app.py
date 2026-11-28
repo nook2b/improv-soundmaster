@@ -252,6 +252,7 @@ class App:
                                        capture_size=str(vcfg.get("capture_size", "1280x720")),
                                        zoom=float(view["zoom"]),
                                        center=(float(view["center"][0]), float(view["center"][1])),
+                                       pass_full=True,  # вырезки людей для узнавания — из полного кадра
                                        record=(self.run_dir / "camera.mkv"
                                                if self.recorder and vcfg.get("record", True) else None))
             if isinstance(scenecut, PeopleCutDetector):
@@ -291,6 +292,8 @@ class App:
             self.camera.stop()
         if self.listener and self.listener.cut_worker:
             self.listener.cut_worker.stop()
+        if self.listener and getattr(self.listener.scenecut, "reid", None):
+            self.listener.scenecut.reid.stop()
         if self.listener and self.listener.asr_worker:
             self.listener.asr_worker.stop()
         if self.scheduler:
@@ -350,6 +353,15 @@ class App:
     @property
     def stage_bounds(self) -> StageBounds | None:
         return self.stage_cast.bounds if self.stage_cast else None
+
+    def reid_state(self) -> str:
+        """Узнавание по внешности для пульта: работает / загружается / выключено / ошибка."""
+        w = getattr(self.listener.scenecut, "reid", None) if self.listener else None
+        if w is None:
+            return "выключено"
+        if w.error:
+            return "ошибка: " + w.error
+        return "работает" if self.stage_cast and self.stage_cast.reid_on else "загружается"
 
     def load_stage_bounds(self) -> StageBounds:
         try:
@@ -412,7 +424,7 @@ class App:
             if self.listener and self.listener.scenecut else None,
             "scene_cut_error": getattr(self.listener.scenecut, "error", None) if self.listener else None,
             "scene_cut_last": self.listener.last_cut if self.listener else None,
-            "scene_cast": ({**self.stage_cast.status(), "last": self.listener.last_cast}
+            "scene_cast": ({**self.stage_cast.status(), "last": self.listener.last_cast, "reid": self.reid_state()}
                            if self.stage_cast and self.listener else None),
             "stage_bounds": self.stage_bounds.to_dict() if self.stage_bounds else None,
             "camera": bool(self.camera),

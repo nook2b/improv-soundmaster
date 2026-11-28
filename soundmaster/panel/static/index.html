@@ -405,6 +405,7 @@ function render(s) {
     const what = !c ? "" : c.kind === "cut" ? (c.reason === "blackout" ? "после затемнения → новая сцена" : why[c.reason] || "новая сцена")
       : c.kind === "light" ? "свет вернулся" : (why[c.reason] || why[c.kind] || c.kind);
     $("castNote").textContent = `На сцене: ${SC.on_stage} · в составе: ${SC.cast}` + (SC.dark ? " · темно" : "")
+      + (SC.reid && SC.reid !== "работает" ? ` · узнавание: ${SC.reid}` : "")
       + (c && ago < 120 ? ` · ${what}, ${ago} с назад` : "");
     $("castNote").className = c && ago < 30 ? (c.kind === "cut" ? "cut" : c.kind === "dip" ? "dip" : "help") : "help";
   }

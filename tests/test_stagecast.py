@@ -320,3 +320,90 @@ def test_camera_view_draws_stage_lines_and_place_colors():
     assert tuple(img[45, int(0.15 * 160)]) == LINE  # линия кулис
     assert tuple(img[int(0.35 * 90), int(0.5 * 160)]) == PLACE_COLORS["stage"]  # верх рамки актёра
     assert tuple(img[int(0.35 * 90), int(0.05 * 160)]) == PLACE_COLORS["wings"]
+
+
+# ---- узнавание по внешности (описания — как из потока re-ID) ---------------------------------
+def unit(v):
+    v = np.asarray(v, np.float32)
+    return v / np.linalg.norm(v)
+
+
+LOOK = {k: unit(np.random.default_rng(ord(k)).normal(size=16)) for k in "ABCD"}
+
+
+def run_reid(people, looks, seconds, cast=None):
+    """people(t) → {трек: x}; looks(t) → {трек: буква человека}: описание раз в секунду, как поток re-ID."""
+    cast = cast or StageCast(StageCastConfig(), BOUNDS)
+    evs, rng = [], np.random.default_rng(0)
+    for i in range(int(seconds * FPS)):
+        t = i / FPS
+        p = people(t)
+        if i % FPS == 0 and looks is not None:
+            cast.appearance(t, {k: unit(LOOK[w] + 0.15 * rng.normal(size=16)) for k, w in looks(t).items() if k in p})
+        evs += cast.push(t, {k: box(x) for k, x in p.items()})
+    return evs, cast
+
+
+def gone_and_back(t):
+    """А один на сцене, в 10 с уходит из кадра совсем (дольше склейки), в 20 с возвращается новым треком."""
+    if t < 10:
+        return {1: 0.5}
+    if t < 20:
+        return {}
+    return {5: 0.5}
+
+
+def test_member_left_frame_and_returned_is_recognized():
+    looks = lambda t: {1: "A", 5: "A"}  # noqa: E731
+    evs, cast = run_reid(gone_and_back, looks, 30)
+    assert kinds(evs) == [("dip", "empty"), ("back", "member_returned")]  # без узнавания — новая сцена
+    assert [e.reason for e in evs if e.kind == "reid"] == ["returned"]
+    plain, _ = run(gone_and_back, 30)
+    assert kinds(plain) == [("dip", "empty"), ("cut", "self_cut")]
+
+
+def test_newcomer_with_other_look_is_new_scene():
+    evs, _ = run_reid(gone_and_back, lambda t: {1: "A", 5: "B"}, 30)
+    assert kinds(evs) == [("dip", "empty"), ("cut", "self_cut")]
+
+
+def test_tracker_swap_splits_person():
+    """FastTracker подменил человека под треком 1 (А ушёл, на его месте Б) — описание резко другое."""
+    looks = lambda t: {1: "A" if t < 12 else "B", 2: "C"}  # noqa: E731
+    evs, cast = run_reid(lambda t: {1: 0.4, 2: 0.6}, looks, 20)
+    assert [e.reason for e in evs if e.kind == "reid"] == ["split"]
+
+
+def test_threshold_follows_this_show():
+    """В одинаковой одежде разные люди похожи сильнее — порог «тот же» поднимается сам."""
+    cast = StageCast(StageCastConfig(), BOUNDS)
+    assert cast.same_threshold() == cast.cfg.reid_same
+    cast.neg.extend([0.70, 0.72, 0.74, 0.68] * 6)
+    cast.pos.extend([0.85, 0.9, 0.88] * 4)
+    assert 0.74 <= cast.same_threshold() < 0.85
+
+
+def test_detector_sends_crops_to_reid_and_cast_gets_looks():
+    """Детектор раз в секунду отдаёт вырезки людей (из полного кадра) потоку узнавания, описания — в состав."""
+    import time
+
+    from soundmaster.media.peoplecut import PeopleCutConfig, PeopleCutDetector
+    from soundmaster.media.reid import AppearanceWorker
+    from tests.test_peoplecut import const_model
+
+    cast = StageCast(StageCastConfig(), BOUNDS)
+    det = PeopleCutDetector(const_model(0.1, 0.1), lambda rgb, t: {1: box(0.4), 2: box(0.6)}, PeopleCutConfig(), cast=cast)
+    sizes = []
+
+    def net(crops):
+        sizes.extend(c.shape for c in crops)
+        return np.stack([unit(np.ones(4) + i) for i in range(len(crops))])
+    det.reid = AppearanceWorker(lambda: net, cast.appearance)
+    full = np.full((720, 1280, 3), 100, np.uint8)
+    for i in range(3 * FPS):
+        det.push(i / FPS, full[::2, ::2], full)
+        time.sleep(0.01)
+    det.reid.stop()
+    det.push(3.0, full[::2, ::2], full)  # описания применяются на следующем кадре
+    assert cast.reid_on and all(p.emb is not None for p in cast.people.values())
+    assert sizes and sizes[0][0] == int(round(0.9 * 720)) - int(round(0.35 * 720))  # вырезка из полного кадра 720

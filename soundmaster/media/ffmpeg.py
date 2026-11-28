@@ -181,7 +181,7 @@ class CameraReader:
 
     def __init__(self, camera: str, fps: float, width: int, height: int, on_frame, clock,
                  capture_size: str = "1280x720", capture_fps: int = 30, record: Path | None = None,
-                 zoom: float = 1.0, center: tuple[float, float] = (0.5, 0.5)):
+                 zoom: float = 1.0, center: tuple[float, float] = (0.5, 0.5), pass_full: bool = False):
         self.camera = camera
         self.fps = fps
         self.width = width
@@ -195,6 +195,7 @@ class CameraReader:
         self.record = record  # пишется весь кадр — приближение можно поменять и после
         # приближение для анализа и окна пульта; меняется на ходу (set_view), без перезапуска камеры
         self.zoom, self.center = max(1.0, zoom), (float(center[0]), float(center[1]))
+        self.pass_full = pass_full  # on_frame(t, кадр, полный кадр): вырезки людей для узнавания — из полного
         self.t_record_start: float | None = None
         self.error: str | None = None
         self.frame_errors = 0
@@ -239,7 +240,11 @@ class CameraReader:
                 return
             try:
                 full = np.frombuffer(raw, np.uint8).reshape(H, W, 3)
-                self.on_frame(self.clock.now(), crop_zoom(full, self.width, self.height, self.zoom, *self.center))
+                view = crop_zoom(full, self.width, self.height, self.zoom, *self.center)
+                if self.pass_full:
+                    self.on_frame(self.clock.now(), view, full)
+                else:
+                    self.on_frame(self.clock.now(), view)
             except Exception as e:  # noqa: BLE001 — сбой обработки кадра не должен останавливать камеру
                 self.frame_errors += 1
                 self.error = f"обработка кадра: {type(e).__name__}: {e}"[:300]

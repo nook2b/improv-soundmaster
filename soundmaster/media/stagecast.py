@@ -11,12 +11,19 @@
     пустой сцены (full_swap); после затемнения (blackout, если включено);
   - enter / leave / blackout / light — только в журнал.
 
-Узнавания людей по внешности здесь ещё нет (шаг 6): вернувшийся после пустой сцены — тот же человек,
-только если трек не прерывался (он ждал за кулисами в кадре) или прервался ненадолго рядом с тем же местом.
+Узнавание по внешности (`media/reid.py`, если включено): описания приходят из своего потока (appearance) и
+  - склеивают вернувшегося с тем, кого видели последние ~5 мин (вышел из кадра и вернулся — тот же человек);
+  - разделяют, когда под одним треком внешность резко сменилась (FastTracker подменил человека);
+  - откладывают решение о новичке до его описания (не дольше reid_wait с).
+«Тот же» — только если он заметно ближе остальных недавних (выбор из немногих), и порог свой на каждом шоу:
+двое на сцене одновременно — заведомо разные, один трек через несколько секунд — заведомо тот же; по этим парам
+набирается, насколько похожи разные люди в этот вечер (одинаковая чёрная одежда — разные похожи сильнее).
+Без описаний (нет torch, сеть не загрузилась) — по месту, как раньше: тот же — пока не прервался трек.
 """
 
 from __future__ import annotations
 
+import queue
 from collections import deque
 from dataclasses import asdict, dataclass, field
 from typing import Callable
@@ -109,6 +116,13 @@ class StageCastConfig:
     dark_hold: float = 1.5  # ... и держится столько секунд
     dark_level: float = 12.0  # темнее этого (0–255) сцена тёмная всегда: пустой её не считать
     audience_top: float = 0.5  # запасное правило «зритель» (передний край не задан): рамка у нижнего края кадра, верх ниже
+    # узнавание по внешности
+    reid: bool = True  # описания внешности (если есть torch и веса); false — только по месту
+    reid_every: float = 1.0  # описание каждого человека — раз в столько секунд
+    reid_memory: float = 300.0  # с кем сравнивать вернувшегося: кого видели не дольше стольких секунд назад
+    reid_margin: float = 0.05  # «тот же» — только если ближе второго кандидата хотя бы на столько
+    reid_wait: float = 2.0  # решение о новичке ждёт его описание не дольше стольких секунд сверх join
+    reid_same: float = 0.65  # порог «тот же», пока пар этого шоу мало (потом — свой, по парам)
 
     @classmethod
     def from_dict(cls, d: dict | None) -> "StageCastConfig":
@@ -143,6 +157,9 @@ class Person:
     t_on: float | None = None  # с какого момента на сцене (разрывы короче leave не считаются)
     t_last_on: float = -1e9
     in_cast: bool = False
+    emb: np.ndarray | None = None  # описание внешности (среднее по замерам, длина 1)
+    n_emb: int = 0
+    t_emb: float = -1e9
 
 
 def feet(view_box: Box, pose: list[float] | None, view: View) -> tuple[float, float, bool]:
@@ -236,6 +253,13 @@ class StageCast:
         self.after_blackout = False  # затемнение (blackout: cut): кто выйдет после света — новая сцена
         self._ref_before = 0.0
         self._last_t = 0.0
+        # узнавание: описания из потока re-ID; сходства пар этого шоу (разные / тот же) — свой порог
+        self._emb_in: queue.SimpleQueue = queue.SimpleQueue()
+        self.reid_on = False
+        self.neg: deque[float] = deque(maxlen=400)
+        self.pos: deque[float] = deque(maxlen=400)
+        self._waiting: dict[int, float] = {}  # новички, ждущие описания: pid → с какого момента
+        self._events: list[CastEvent] = []
 
     # ---- вход --------------------------------------------------------------------------
     def push(self, t: float, boxes: dict[int, Box], pose: dict[int, list[float]] | None = None,
@@ -244,6 +268,7 @@ class StageCast:
         out: list[CastEvent] = []
         self._check_scene_start(t)
         self._last_t = t
+        self._events = []
         if brightness is not None:
             out += self._light(t, brightness)
         # где каждый
@@ -267,6 +292,8 @@ class StageCast:
             self.by_track[tid] = pid
             frame[pid] = self._update(self.people[pid], t, where, x, y)
         self.places = places
+        self._apply_appearance(t, frame)  # описания из потока re-ID: подмена трека, вернувшийся
+        frame = {pid: self.people[pid] for pid in {self.by_track.get(tid) for tid in boxes} if pid in self.people}
         on_now = [p for p in frame.values() if p.place == "stage"]
         if self.dark:
             # в темноте YOLO не видит людей: состав замирает (никто не «ушёл»), после света вернувшиеся
@@ -297,6 +324,14 @@ class StageCast:
             self._adopt_at = None
         for p in joined:
             out += self._joined(t, p)
+        for pid, since in list(self._waiting.items()):  # новички, ждавшие описания
+            p = self.people.get(pid)
+            if p is None or not p.in_cast or p.pid in self.members:
+                self._waiting.pop(pid, None)
+            elif p.n_emb or t - since >= self.cfg.reid_wait:
+                self._waiting.pop(pid, None)
+                out += self._joined(t, p)
+        out = self._events + out
         out += self._swap(t)
         out += self._empty(t, on_now)
         self.snapshot = {"on_stage": len(on_now), "cast": len(self.cast()), "emptied": self.emptied,
@@ -335,6 +370,96 @@ class StageCast:
                 best, best_d = p.pid, d
         return best
 
+    # ---- узнавание по внешности ----------------------------------------------------------
+    def appearance(self, t: float, embs: dict[int, np.ndarray]) -> None:
+        """Описания внешности {трек: описание} из потока re-ID (потокобезопасно; применяются в push)."""
+        self._emb_in.put((t, embs))
+
+    def same_threshold(self) -> float:
+        """Порог «тот же человек» для этого шоу: выше почти всех сходств заведомо разных (двое на сцене
+        одновременно) и не ниже середины между разными и тем же. Пока пар мало — reid_same."""
+        if len(self.neg) < 20 or len(self.pos) < 10:
+            return self.cfg.reid_same
+        neg, pos = np.array(self.neg), np.array(self.pos)
+        return float(max(np.quantile(neg, 0.97), 0.5 * (np.quantile(neg, 0.9) + np.quantile(pos, 0.25))))
+
+    def split_threshold(self) -> float:
+        """Ниже этого новое описание трека — уже другой человек (FastTracker подменил): как типичные разные."""
+        return float(np.quantile(np.array(self.neg), 0.5)) if len(self.neg) >= 20 else self.cfg.reid_same - 0.2
+
+    def _apply_appearance(self, t: float, frame: dict[int, Person]) -> None:
+        while True:
+            try:
+                te, embs = self._emb_in.get_nowait()
+            except queue.Empty:
+                return
+            self.reid_on = True
+            got = {}
+            for tid, e in embs.items():
+                pid = self.by_track.get(tid)
+                if pid is None or pid not in self.people:
+                    continue
+                p = self.people[pid]
+                if p.emb is not None and p.n_emb >= 3 and float(e @ p.emb) < self.split_threshold():
+                    p = self._detach(tid, p, t)  # под этим треком теперь другой человек
+                elif p.emb is not None and te - p.t_emb >= 5.0:
+                    self.pos.append(float(e @ p.emb))  # тот же трек через несколько секунд — «тот же»
+                p.emb = e if p.emb is None else _unit(0.7 * p.emb + 0.3 * e)
+                p.n_emb += 1
+                p.t_emb = te
+                got[tid] = p
+            pids = list({p.pid: p for p in got.values()}.values())
+            for a in range(len(pids)):  # двое в одном кадре — заведомо разные
+                for b in range(a + 1, len(pids)):
+                    self.neg.append(float(pids[a].emb @ pids[b].emb))
+            for p in pids:
+                if p.n_emb == 1:
+                    self._reidentify(t, p)
+
+    def _detach(self, tid: int, p: Person, t: float) -> Person:
+        q = Person(self._next, p.x, p.y, p.place, p.t_seen, t_on=t if p.place == "stage" else None,
+                   t_last_on=p.t_last_on if p.place == "stage" else -1e9)
+        self._next += 1
+        self.people[q.pid] = q
+        self.by_track[tid] = q.pid
+        p.t_seen = min(p.t_seen, t - 0.01)  # прежний человек этого трека больше не виден
+        self._events.append(self._ev("reid", t, "split", detail={"was": p.pid, "now": q.pid}))
+        return q
+
+    def _reidentify(self, t: float, p: Person) -> None:
+        """Новый человек (первое описание): не вернулся ли кто-то из недавних? Выбор из немногих — с запасом."""
+        cands = [q for q in self.people.values() if q.pid != p.pid and q.emb is not None
+                 and q.t_seen < t - 0.3 and t - q.t_seen <= self.cfg.reid_memory]
+        if not cands:
+            return
+        sims = sorted(((float(p.emb @ q.emb), q) for q in cands), key=lambda x: -x[0])
+        best, q = sims[0]
+        second = sims[1][0] if len(sims) > 1 else -1.0
+        th = self.same_threshold()
+        if best >= th and best - second >= self.cfg.reid_margin:
+            self._merge(p, q)
+            self._events.append(self._ev("reid", t, "returned", detail={"person": q.pid, "sim": round(best, 3),
+                                                                        "threshold": round(th, 3)}))
+
+    def _merge(self, new: Person, old: Person) -> None:
+        """new — это old вернулся: треки, место, время на сцене — к old; new удаляется."""
+        for tid, pid in list(self.by_track.items()):
+            if pid == new.pid:
+                self.by_track[tid] = old.pid
+        if old.t_on is None or new.t_seen - old.t_last_on > self.cfg.leave:
+            old.t_on = new.t_on
+        old.t_last_on = max(old.t_last_on, new.t_last_on)
+        old.x, old.y, old.place, old.t_seen = new.x, new.y, new.place, new.t_seen
+        old.in_cast = old.in_cast or new.in_cast
+        old.emb = _unit(0.7 * old.emb + 0.3 * new.emb) if new.emb is not None else old.emb
+        old.n_emb += new.n_emb
+        if new.pid in self.members:
+            self.members.discard(new.pid)
+            self.members.add(old.pid)
+        self.pending.pop(new.pid, None)
+        self._waiting.pop(new.pid, None)
+        del self.people[new.pid]
+
     # ---- сцена -------------------------------------------------------------------------
     def _check_scene_start(self, t: float) -> None:
         """Сцену сменили не мы (проход, кнопка N): пауза, состав новой сцены набирается заново."""
@@ -364,6 +489,9 @@ class StageCast:
 
     def _joined(self, t: float, p: Person) -> list[CastEvent]:
         if p.pid in self.members:
+            return []
+        if self.reid_on and p.n_emb == 0 and p.pid not in self._waiting and t >= self.pause_until and self.members:
+            self._waiting[p.pid] = t  # сначала узнать (может, это свой вернулся), потом решать
             return []
         if t < self.pause_until or not self.members:
             self.members.add(p.pid)  # пауза после смены сцены или у сцены ещё нет состава (начало шоу)
@@ -451,3 +579,7 @@ class StageCast:
         if kind == "cut":
             self.after_blackout = False
         return CastEvent(kind, t, reason, self.on_stage(), len(self.cast()), detail or {})
+
+
+def _unit(v: np.ndarray) -> np.ndarray:
+    return v / (float(np.linalg.norm(v)) + 1e-9)
