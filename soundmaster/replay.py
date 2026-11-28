@@ -58,6 +58,7 @@ class ReplayOptions:
     video: bool = True
     out_dir: Path | None = None
     max_seconds: float | None = None
+    cuts: list[float] | None = None  # известные смены сцены (секунды записи, из разметки) — проверка «мозга» без ошибок детектора
 
 
 def _stage_bounds(cfg) -> StageBounds:
@@ -158,8 +159,12 @@ class Replay:
         for t, rgb in read_video_frames(self.opts.media, self.video_fps, self.video_width):
             yield t, "frame", (t, rgb)
 
+    def _cuts(self) -> Iterator[tuple[float, str, Any]]:
+        for t in sorted(self.opts.cuts or []):
+            yield t, "cut", t
+
     def _events(self) -> Iterator[tuple[float, str, Any]]:
-        merged = heapq.merge(self._audio(), self._video(), key=lambda e: e[0])
+        merged = heapq.merge(self._audio(), self._video(), self._cuts(), key=lambda e: e[0])
         for ev in merged:
             if self.opts.max_seconds and ev[0] > self.opts.max_seconds:
                 break
@@ -212,6 +217,8 @@ class Replay:
             if kind == "audio":
                 t, block = payload
                 self.listener.feed_audio(block, t0 + t, ASR_RATE)
+            elif kind == "cut":
+                self.controller.new_scene(source="labels")
             else:
                 t, rgb = payload
                 self.listener.feed_frame(t0 + t, rgb)
@@ -243,6 +250,8 @@ class Replay:
                     if kind == "audio":
                         t, block = payload
                         self.listener.feed_audio(block, t0 + t, ASR_RATE)
+                    elif kind == "cut":  # контроллер однопоточный — смена сцены в цикле asyncio
+                        loop.call_soon_threadsafe(lambda: self.controller.new_scene(source="labels"))
                     else:
                         t, rgb = payload
                         self.listener.feed_frame(t0 + t, rgb)

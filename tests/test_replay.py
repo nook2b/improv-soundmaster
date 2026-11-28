@@ -220,3 +220,10 @@ def test_replay_realtime_feeder_error_does_not_hang(scene_video, tmp_path):
     j = load_journal(rp.out_dir / "journal.jsonl")
     assert any(r["kind"] == "replay_error" for r in j)
     assert any(r["kind"] == "replay_end" for r in j)
+
+
+def test_replay_known_cuts_start_scenes(scene_video, tmp_path):
+    """--cuts: известные смены сцены из разметки — проверка «мозга» по настоящим сценам, без детектора."""
+    summary, j, _ = run(scene_video, tmp_path, scene_cut_mode="OFF", video=False, cuts=[1.5, 3.0])
+    cuts = [r for r in j if r.get("action") == "new_scene" and r.get("source") == "labels"]
+    assert [r["scene_id"] for r in cuts] == [2, 3]

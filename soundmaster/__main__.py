@@ -80,6 +80,8 @@ def main(argv: list[str] | None = None) -> int:
     rp.add_argument("--clean-feed", action="store_true", help="считать звук чистым (как с петличек)")
     rp.add_argument("--no-video", action="store_true", help="не анализировать картинку")
     rp.add_argument("--max-seconds", type=float, help="прогнать только начало записи")
+    rp.add_argument("--cuts", help="файл с известными сменами сцены (секунды записи, по одной в строке) — "
+                    "проверка «мозга» по настоящим сценам, без ошибок детектора (обычно с --no-video)")
     ch = sub.add_parser("check", help="проверить конфигурацию")
     ch.add_argument("--input", help=input_help)
     m = sub.add_parser("make-test-sounds", help="создать тестовые звуки")
@@ -186,6 +188,7 @@ def main(argv: list[str] | None = None) -> int:
             transcript=Path(args.transcript).expanduser() if args.transcript else None,
             scene_cut_mode=args.scene_cut, scene_cut_kind=args.scene_cut_detector, clean_feed=args.clean_feed, video=not args.no_video,
             max_seconds=args.max_seconds,
+            cuts=[float(x) for x in Path(args.cuts).read_text(encoding="utf-8").split()] if args.cuts else None,
         )
         if not opts.media.exists():
             raise FileNotFoundError(f"нет файла {opts.media}")
