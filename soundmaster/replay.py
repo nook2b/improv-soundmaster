@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import heapq
 import threading
 import time
@@ -32,6 +33,7 @@ from .listener import ASR_RATE, Listener
 from .media.asr import ASR, ASRWorker, ScriptedASR, load_transcript_file, make_asr
 from .media.ffmpeg import probe, read_audio_blocks, read_video_frames
 from .media.peoplecut import make_scenecut
+from .media.stagecast import StageBounds
 from .media.vad import EnergyVAD
 from .music.director import MusicDirector
 from .registry import load_registry
@@ -56,6 +58,13 @@ class ReplayOptions:
     video: bool = True
     out_dir: Path | None = None
     max_seconds: float | None = None
+
+
+def _stage_bounds(cfg) -> StageBounds:
+    try:
+        return StageBounds.from_dict(json.loads(cfg.rel("stage_bounds.json").read_text(encoding="utf-8")))
+    except (OSError, ValueError, TypeError):
+        return StageBounds()
 
 
 class Replay:
@@ -90,6 +99,7 @@ class Replay:
             clean_actor_feed=opts.clean_feed,
             scene_cut_mode=opts.scene_cut_mode or sc.get("mode", "SUGGEST"),
             scene_cut_music=sc.get("music", "stop"), scene_cut_cooldown=float(sc.get("cooldown", 10)),
+            scene_cast_mode=str((cfg.raw.get("scene_cast") or {}).get("mode", "AUTO")),
             **autonomy_kwargs(cfg),
         )
 
@@ -117,7 +127,10 @@ class Replay:
         scenecut = None
         if opts.video and self.info.has_video and (sc.get("mode", "SUGGEST") != "OFF" or opts.scene_cut_mode):
             sc_kind = {**sc, "kind": opts.scene_cut_kind} if opts.scene_cut_kind else sc
-            scenecut = make_scenecut(sc_kind, lambda: self.controller.state.t_scene_start)
+            # запись читается целиком (без приближения): граница сцены в координатах всего кадра подходит как есть.
+            # Дальше (шаг 3 плана состава) — приближение и граница по журналу записи, а не по config/stage_bounds.json
+            scenecut = make_scenecut(sc_kind, lambda: self.controller.state.t_scene_start,
+                                     cfg.raw.get("scene_cast") or {}, _stage_bounds(cfg))
         vad_cfg = listen.get("vad") or {}
         self.listener = Listener(
             self.controller, self.journal, self.clock, None,

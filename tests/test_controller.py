@@ -596,3 +596,40 @@ def test_undo_false_scene_cut_restores_music_and_marks_journal(system, clock):
     assert c.undo_scene_cut().blocked_by == "nothing_to_undo"  # второй раз — нечего
     c.new_scene(source="manual")  # ручная «Новая сцена» не отменяется
     assert not c.snapshot()["can_undo_cut"]
+
+
+# ---- смена сцены по составу актёров (media/stagecast.py) ---------------------------------------
+def test_scene_cast_dip_back_and_cut(system, clock):
+    """Опустела — приглушить; вернулись свои — музыка назад; вошёл новый — новая сцена, «Зря сменила» работает."""
+    c = neutral_auto(system)
+    c.scene_cast_mode = "AUTO"
+    style(c, NOIR, clock)
+    clock.advance(3)  # приглушение по составу не ждёт scene_cut.cooldown: паузу держит StageCast
+    scene = c.state.scene_id
+    assert c.scene_cast_dip("cast:empty").result == "dipped" and c.music.dipped
+    assert c.scene_cast_back("cast:member_returned").result == "rejected" and not c.music.dipped
+    assert c.state.scene_id == scene
+    clock.advance(c.scene_cut_cooldown)
+    c.scene_cast_dip("cast:empty")
+    assert c.scene_cast_cut("cast:self_cut").result == "started"
+    assert c.state.scene_id == scene + 1 and c.music.current("music").id.startswith("style:underscore")
+    assert c.undo_scene_cut().result == "confirmed"
+    assert c.music.current("music").id == f"style:{NOIR.id}"
+
+
+def test_scene_cast_modes(system, clock):
+    c = neutral_auto(system)
+    style(c, NOIR, clock)
+    clock.advance(c.scene_cut_cooldown + 1)
+    assert c.scene_cast_mode == "OFF"  # по умолчанию в коде выключено; на шоу — из show.yaml (AUTO)
+    assert c.scene_cast_dip("cast:empty").blocked_by == "mode_off" and not c.music.dipped
+    assert c.scene_cast_cut("cast:self_cut").blocked_by == "mode_off"
+    c.set_scene_cast_mode("SUGGEST")
+    assert c.scene_cast_dip("cast:empty").blocked_by == "mode_suggest"
+    assert c.scene_cast_cut("cast:full_swap").result == "suggested"
+    assert c.scene_cast_cut("cast:full_swap").blocked_by == "already_suggested"
+    c.set_scene_cast_mode("AUTO")
+    c.state.suggestions.clear()
+    c.new_scene(source="people:cut")  # проход только что сменил сцену — по составу второй раз не меняем
+    assert c.scene_cast_cut("cast:self_cut").blocked_by == "scene_just_started"
+    assert c.snapshot()["scene_cast_mode"] == "AUTO"

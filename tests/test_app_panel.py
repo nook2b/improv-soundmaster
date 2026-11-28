@@ -296,3 +296,42 @@ def test_keys_loaded_from_local_env_file(tmp_path, monkeypatch):
     assert os.environ["OPENAI_API_KEY"] == "sk-new" and os.environ["GEMINI_API_KEY"] == "g-1"
     assert os.environ["PATH"] != "/x"
     assert load_env_file(tmp_path / "нет.env") == []
+
+
+def test_stage_bounds_from_panel_and_camera_view_in_journal(tmp_path, monkeypatch):
+    """Граница сцены с пульта: в состав сцены сразу, в файл (запоминается) и в журнал. При запуске камеры
+    в журнал пишутся начальное приближение и граница — по ним запись потом разбирается как вживую."""
+    import asyncio
+
+    from soundmaster.listener import Listener
+    from soundmaster.media import ffmpeg as ff
+    from soundmaster.media.peoplecut import PeopleCutConfig, PeopleCutDetector
+    from soundmaster.media.stagecast import StageCast
+    from tests.test_peoplecut import const_model
+
+    app = make_app(tmp_path)
+    import pytest
+
+    with pytest.raises(ValueError, match="состав сцены"):  # без камеры — понятная ошибка (пульт её покажет)
+        handle_command(app, {"cmd": "stage_bounds", "left": [0.1, 0.2], "right": [0.9, 0.8]})
+    det = PeopleCutDetector(const_model(0.1, 0.1), lambda rgb, t: {}, PeopleCutConfig(),
+                            cast=StageCast(bounds=app.load_stage_bounds()))
+    app.listener = Listener(app.controller, app.journal, app.clock, None, scenecut=det)
+    res = handle_command(app, {"cmd": "stage_bounds", "left": [0.1, 0.2], "right": [0.9, 0.8], "front": [1, 1]})
+    assert res["result"] == {"left": [0.1, 0.2], "right": [0.9, 0.8], "front": None}
+    assert det.cast.bounds.left == (0.1, 0.2)
+    assert app.load_stage_bounds() == det.cast.bounds  # запомнилось в stage_bounds.json
+    assert handle_command(app, {"cmd": "scene_cast_mode", "mode": "SUGGEST"})["result"] == "SUGGEST"
+    st = app.status()
+    assert st["listen"]["stage_bounds"]["left"] == [0.1, 0.2] and st["listen"]["scene_cast"]["on_stage"] == 0
+    assert st["scene_cast_mode"] == "SUGGEST"
+    json.dumps(st)
+
+    monkeypatch.setattr(ff.CameraReader, "start", lambda self: None)
+    app.camera = ff.CameraReader("0", 5, 64, 36, lambda t, rgb: None, app.clock, zoom=1.5, center=(0.4, 0.5))
+    app.attach_loop(asyncio.new_event_loop())
+    app.journal.close()
+    rows = [json.loads(line) for line in (app.run_dir / "journal.jsonl").read_text(encoding="utf-8").splitlines()]
+    start = next(r for r in rows if r.get("action") == "camera_view" and r["kind"] == "system")
+    assert start["zoom"] == 1.5 and start["center"] == [0.4, 0.5] and start["stage"]["left"] == [0.1, 0.2]
+    assert any(r.get("action") == "stage_bounds" for r in rows)

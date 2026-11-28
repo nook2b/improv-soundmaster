@@ -28,7 +28,8 @@ from .fastrules import FastRules
 from .listener import ASR_RATE, Listener
 from .media.asr import ASRWorker, make_asr
 from .media.ffmpeg import CameraReader
-from .media.peoplecut import make_scenecut
+from .media.peoplecut import PeopleCutDetector, make_scenecut
+from .media.stagecast import StageBounds
 from .media.vad import EnergyVAD
 from .journal import Journal
 from .music.director import MusicDirector
@@ -179,6 +180,7 @@ class App:
                                      scene_cut_mode=str(sc.get("mode", "SUGGEST")),
                                      scene_cut_music=str(sc.get("music", "stop")),
                                      scene_cut_cooldown=float(sc.get("cooldown", 10)),
+                                     scene_cast_mode=str((self.cfg.raw.get("scene_cast") or {}).get("mode", "AUTO")),
                                      **autonomy_kwargs(self.cfg))
         self._build_listener(null_audio)
 
@@ -224,7 +226,9 @@ class App:
                                             SchedulerConfig.from_dict(bcfg))
         # Детектор строится при любой камере: режим OFF/SUGGEST/AUTO проверяет контроллер,
         # и включённый с пульта «монтаж» начинает работать сразу.
-        scenecut = make_scenecut(sc, lambda: self.controller.state.t_scene_start) if video_on else None
+        scenecut = (make_scenecut(sc, lambda: self.controller.state.t_scene_start,
+                                  self.cfg.raw.get("scene_cast") or {}, self.load_stage_bounds())
+                    if video_on else None)
         self.listener = Listener(
             self.controller, self.journal, self.clock, None,
             vad=EnergyVAD(ASR_RATE, **(listen.get("vad") or {})),
@@ -250,6 +254,9 @@ class App:
                                        center=(float(view["center"][0]), float(view["center"][1])),
                                        record=(self.run_dir / "camera.mkv"
                                                if self.recorder and vcfg.get("record", True) else None))
+            if isinstance(scenecut, PeopleCutDetector):
+                cam = self.camera
+                scenecut.view = lambda: (cam.zoom, cam.center[0], cam.center[1])  # граница сцены — во всём кадре
 
     def attach_loop(self, loop) -> list:
         """Запуск слуха внутри asyncio-цикла пульта. Возвращает фоновые задачи."""
@@ -263,6 +270,11 @@ class App:
                     self.camera.start()
                 except Exception as e:  # noqa: BLE001
                     self.camera.error = f"{type(e).__name__}: {e}"
+                # приближение и граница сцены — в журнал с первого кадра: по ним запись разбирается так,
+                # как её видела YOLO (раньше в журнал шли только изменения с пульта)
+                self.journal.write("system", action="camera_view", zoom=round(self.camera.zoom, 2),
+                                   center=[round(v, 3) for v in self.camera.center],
+                                   stage=self.stage_bounds.to_dict() if self.stage_bounds else None)
                 if self.camera.record is not None:
                     # момент начала записи камеры на часах журнала — чтобы сопоставить видео и решения
                     self.journal.write("camera_record", file=self.camera.record.name, t=self.camera.t_record_start)
@@ -325,6 +337,39 @@ class App:
         """Последнее приближение камеры с пульта (локально, не в git)."""
         return self.cfg.rel("camera_view.json")
 
+    @property
+    def stage_bounds_path(self) -> Path:
+        """Граница сцены с пульта (локально, не в git): своя на каждой площадке."""
+        return self.cfg.rel("stage_bounds.json")
+
+    @property
+    def stage_cast(self):
+        det = self.listener.scenecut if self.listener else None
+        return det.cast if isinstance(det, PeopleCutDetector) else None
+
+    @property
+    def stage_bounds(self) -> StageBounds | None:
+        return self.stage_cast.bounds if self.stage_cast else None
+
+    def load_stage_bounds(self) -> StageBounds:
+        try:
+            return StageBounds.from_dict(json.loads(self.stage_bounds_path.read_text(encoding="utf-8")))
+        except (OSError, ValueError, TypeError):
+            return StageBounds()  # не задана или испорчена — весь кадр
+
+    def set_stage_bounds(self, d: dict[str, Any]) -> dict[str, Any]:
+        cast = self.stage_cast
+        if cast is None:
+            raise ValueError("состав сцены не работает: нет камеры или YOLO")
+        bounds = StageBounds.from_dict(d)  # неверная граница → ошибка на пульт
+        cast.bounds = bounds  # поток YOLO берёт новую целиком со следующего кадра
+        try:
+            self.stage_bounds_path.write_text(json.dumps(bounds.to_dict()), encoding="utf-8")
+        except OSError:
+            pass  # не сохранилось — работает до перезапуска
+        self.journal.write("operator", action="stage_bounds", **bounds.to_dict())
+        return bounds.to_dict()
+
     def set_camera_view(self, zoom: float, cx: float, cy: float) -> dict[str, Any]:
         if not self.camera:
             raise ValueError("камера не включена")
@@ -367,6 +412,9 @@ class App:
             if self.listener and self.listener.scenecut else None,
             "scene_cut_error": getattr(self.listener.scenecut, "error", None) if self.listener else None,
             "scene_cut_last": self.listener.last_cut if self.listener else None,
+            "scene_cast": ({**self.stage_cast.status(), "last": self.listener.last_cast}
+                           if self.stage_cast and self.listener else None),
+            "stage_bounds": self.stage_bounds.to_dict() if self.stage_bounds else None,
             "camera": bool(self.camera),
             "camera_view": {"zoom": round(self.camera.zoom, 2), "center": list(self.camera.center)}
             if self.camera else None,

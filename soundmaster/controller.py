@@ -93,6 +93,7 @@ class Controller:
         scene_cut_mode: str = "SUGGEST",
         scene_cut_music: str = "stop",
         scene_cut_cooldown: float = 10.0,
+        scene_cast_mode: str = "OFF",
         music_mode: str = "SUGGEST",
         music_min_hold: float = 30.0,
         music_first_hold: float = 10.0,
@@ -113,6 +114,8 @@ class Controller:
         self.scene_cut_mode = _scene_cut_mode(scene_cut_mode)  # OFF | SUGGEST | AUTO
         self.scene_cut_music = scene_cut_music  # stop | keep
         self.scene_cut_cooldown = scene_cut_cooldown
+        # Смена сцены по составу актёров (media/stagecast.py): опустела, вернулись, вошёл новый.
+        self.scene_cast_mode = _scene_cut_mode(scene_cast_mode)  # OFF | SUGGEST | AUTO
         # Музыка от AI: SUGGEST — подсказка человеку; AUTO — включается сама (решение команды:
         # музыка автоматическая, эффекты — пока подсказки). min_hold — сколько секунд держать выбор
         # в сцене, прежде чем AI сможет его сменить (чтобы фон не «прыгал» от реплики к реплике).
@@ -391,6 +394,54 @@ class Controller:
                 return log(Decision("deduped", "new_scene", "no_music_to_dip"))
             return log(Decision("dipped", "new_scene"))
         return self.scene_cut(source, confidence, t_signal)
+
+    # ---- смена сцены по составу актёров (docs/scene-cast-plan.md) --------------------------
+    # Свой вход, без паузы scene_cut.cooldown для приглушения и возврата: сцену после самомонтажа
+    # может опустошить и флешбэк короче 10 с. Паузу «один монтаж — одна смена» держит StageCast.
+    def set_scene_cast_mode(self, mode: str) -> str:
+        self.scene_cast_mode = _scene_cut_mode(mode)
+        self.journal.write("operator", action="scene_cast_mode", mode=self.scene_cast_mode)
+        return self.scene_cast_mode
+
+    def scene_cast_dip(self, source: str, t_signal: float | None = None) -> Decision:
+        """Сцена опустела (или затемнение): музыка приглушается, обратимо (вернутся — scene_cast_back,
+        войдёт новый — scene_cast_cut, никто — director сам вернёт через 10 с)."""
+        extra = {"t_signal": None if t_signal is None else round(t_signal, 3), "mode": self.scene_cast_mode}
+        if self.scene_cast_mode != "AUTO" or not self.state.automation_enabled:
+            why = "mode_off" if self.scene_cast_mode == "OFF" else "mode_suggest" if self.scene_cast_mode != "AUTO" \
+                else "automation_off"
+            return self._log(Decision("blocked", "new_scene", why), source, "scene_cast_dip", **extra)
+        if self.scene_cut_music == "keep" or not self.music.hold_dip():
+            return self._log(Decision("deduped", "new_scene", "no_music_to_dip"), source, "scene_cast_dip", **extra)
+        return self._log(Decision("dipped", "new_scene"), source, "scene_cast_dip", **extra)
+
+    def scene_cast_back(self, source: str) -> Decision:
+        """Вернулся кто-то из состава сцены: это был разрыв трека или выход за кулисы — музыка возвращается."""
+        dipped = self.music.dipped
+        self.music.release_dip()
+        return self._log(Decision("rejected" if dipped else "deduped", "new_scene", None if dipped else "no_dip"),
+                         source, "scene_cast_back")
+
+    def scene_cast_cut(self, source: str, t_signal: float | None = None) -> Decision:
+        """Новая сцена по составу: самомонтаж, смена компании целиком, затемнение. «Зря сменила» работает и тут."""
+        now = self.clock.now()
+        extra = {"t_signal": None if t_signal is None else round(t_signal, 3), "mode": self.scene_cast_mode}
+
+        def log(d: Decision) -> Decision:
+            return self._log(d, source, "scene_cast_cut", **extra)
+
+        if self.scene_cast_mode == "OFF":
+            return log(Decision("blocked", "new_scene", "mode_off"))
+        if now - self.state.t_scene_start < self.scene_cut_cooldown:
+            return log(Decision("deduped", "new_scene", "scene_just_started"))
+        if any(s.kind == "new_scene" for s in self.state.suggestions.values()):
+            return log(Decision("deduped", "new_scene", "already_suggested"))
+        if self.scene_cast_mode == "AUTO" and self.state.automation_enabled:
+            self.new_scene(keep_music=self.scene_cut_music == "keep", source=source)
+            return log(Decision("started", "new_scene"))
+        s = self._suggest("new_scene", "new_scene", f"{source}: сменился состав на сцене", None, None, ttl=6.0)
+        return log(Decision("suggested", "new_scene", "mode_suggest" if self.scene_cast_mode != "AUTO"
+                            else "automation_off", s.id))
 
     def scene_cut_reject(self, source: str, confidence: float = 0.0) -> Decision:
         """Второй шаг: проверка не подтвердила «монтаж» — музыка возвращается."""
@@ -834,6 +885,7 @@ class Controller:
                 "ttl": round(max(0.0, self.state.armed.t_expires - now), 1),
             },
             "scene_cut_mode": self.scene_cut_mode,
+            "scene_cast_mode": self.scene_cast_mode,
             "playing": [{"effect": e, "owner": o} for e, o in playing],
             "music": self.music.status(),
             "modes": {e.id: e.mode for e in self.registry.effects.values()},

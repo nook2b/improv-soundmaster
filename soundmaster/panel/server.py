@@ -73,6 +73,11 @@ def handle_command(app: App, msg: dict[str, Any]) -> dict[str, Any] | None:
         return {"result": app.set_camera_view(float(msg["zoom"]), float(msg["cx"]), float(msg["cy"]))}
     elif cmd == "scene_cut_mode":
         return {"result": c.set_scene_cut_mode(str(msg["mode"]))}  # неизвестный режим → ошибка на пульт
+    elif cmd == "scene_cast_mode":
+        return {"result": c.set_scene_cast_mode(str(msg["mode"]))}
+    elif cmd == "stage_bounds":
+        # граница сцены: линии кулис (x вверху и внизу кадра) и передний край (y слева и справа; 1 — нет)
+        return {"result": app.set_stage_bounds({k: msg.get(k) for k in ("left", "right", "front")})}
     elif cmd == "mark":
         # Отметка техника «здесь было событие» — черновик эталонной дорожки для разметки.
         app.journal.write("mark", label=msg.get("label", ""), scene_id=c.state.scene_id)

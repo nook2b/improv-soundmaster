@@ -20,3 +20,4 @@ models/
 
 # Приближение камеры с пульта — настройка конкретной площадки
 config/camera_view.json
+config/stage_bounds.json

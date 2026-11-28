@@ -61,6 +61,7 @@
   #camNote.cut { color: var(--ok); } #camNote.dip { color: var(--warn); }
   .view { display: grid; grid-template-columns: 1fr 1fr 1fr auto; gap: 8px; align-items: center; font-size: 12px; color: var(--muted); }
   .view label { display: grid; gap: 2px; }
+  .stagehead { display: flex; align-items: center; gap: 8px; margin-top: 10px; }
   .view input[type=range] { width: 100%; }
   @media (max-width: 700px) { .view { grid-template-columns: 1fr 1fr; } }
   /* Подсказки */
@@ -129,7 +130,7 @@
       <h2>Камера · «монтаж»<span class="grow"></span>
         <select id="cutMode" title="Как камера меняет сцену"><option value="AUTO">сам меняет сцену</option><option value="SUGGEST">только подсказывает</option><option value="OFF">выключен</option></select></h2>
       <img id="cam" alt="кадр камеры">
-      <div id="camNote" class="help">Рамки — люди, которых видит программа; жёлтая — чей проход оценивается.</div>
+      <div id="camNote" class="help">Рамки — люди: зелёная — на сцене, серая — за кулисами, синяя — зритель; жёлтая — чей проход оценивается.</div>
       <div class="view">
         <label>Приближение <input type="range" id="vZoom" min="1" max="2.5" step="0.05"><span id="vZoomV">1.0×</span></label>
         <label>Влево ↔ вправо <input type="range" id="vX" min="0" max="1" step="0.01"></label>
@@ -137,6 +138,21 @@
         <button id="vReset" class="small">Весь кадр</button>
       </div>
       <div class="help">Вся сцена должна остаться в кадре: монтажник проходит от края до края. Настройка запоминается.</div>
+      <div id="stageBox" style="display:none">
+        <div class="stagehead"><b>Граница сцены</b><span class="grow"></span>
+          <select id="castMode" title="Смена сцены по составу актёров"><option value="AUTO">состав меняет сцену</option><option value="SUGGEST">только подсказывает</option><option value="OFF">выключен</option></select></div>
+        <div id="castNote" class="help"></div>
+        <div class="view">
+          <label>Левые кулисы, вверху <input type="range" id="bLt" min="0" max="0.6" step="0.005"></label>
+          <label>Левые кулисы, внизу <input type="range" id="bLb" min="0" max="0.6" step="0.005"></label>
+          <label>Правые кулисы, вверху <input type="range" id="bRt" min="0.4" max="1" step="0.005"></label>
+          <label>Правые кулисы, внизу <input type="range" id="bRb" min="0.4" max="1" step="0.005"></label>
+          <label>Край сцены, слева <input type="range" id="bFl" min="0.4" max="1" step="0.005"></label>
+          <label>Край сцены, справа <input type="range" id="bFr" min="0.4" max="1" step="0.005"></label>
+          <button id="bReset" class="small">Весь кадр</button>
+        </div>
+        <div class="help">Оранжевые линии — кулисы: кто за ними, тот не на сцене (серая рамка). Голубая — передний край сцены: ступни ниже — зритель (синяя); край в самом низу — не задан. Зелёная рамка — на сцене. Настройка запоминается; на новой площадке — выставить заново.</div>
+      </div>
     </section>
 
     <section class="card">
@@ -355,7 +371,7 @@ function render(s) {
       reject: "не монтаж — музыка вернулась", late_cut: "монтаж → новая сцена (с опозданием)", doubt: "сменила сцену, но сомневается", none: "проход — не монтаж"};
     const ago = c ? Math.max(0, Math.round((s.t || 0) - c.t)) : 0;
     $("camNote").textContent = c ? `${names[c.action] || c.action} · уверенность ${Math.round(c.p * 100)}% · ${ago} с назад`
-      : "Рамки — люди, которых видит программа; жёлтая — чей проход сейчас оценивается.";
+      : "Рамки — люди: зелёная — на сцене, серая — за кулисами, синяя — зритель; жёлтая — чей проход сейчас оценивается.";
     $("camNote").className = c ? (["cut", "confirm", "late_cut"].includes(c.action) ? "cut" : c.action === "dip" ? "dip" : "help") : "help";
   }
   const asrState = { loading: " · загрузка модели…", error: " · ошибка" }[L.asr_state] || "";
@@ -375,6 +391,23 @@ function render(s) {
   const hhtml = heard.length ? heard.map(r => `<div>${esc(r.text)}</div>`).join("") : `<div class="help">${L.enabled && L.asr ? "пока тихо" : "распознавание речи выключено"}</div>`;
   if ($("heard").innerHTML !== hhtml) $("heard").innerHTML = hhtml;
   if (document.activeElement !== $("cutMode")) $("cutMode").value = s.scene_cut_mode;
+  if (document.activeElement !== $("castMode") && s.scene_cast_mode) $("castMode").value = s.scene_cast_mode;
+  const SB = L.stage_bounds, SC = L.scene_cast;
+  $("stageBox").style.display = L.camera && SC ? "" : "none";
+  if (SB && !boundsDragging) {
+    $("bLt").value = SB.left[0]; $("bLb").value = SB.left[1]; $("bRt").value = SB.right[0]; $("bRb").value = SB.right[1];
+    $("bFl").value = SB.front ? SB.front[0] : 1; $("bFr").value = SB.front ? SB.front[1] : 1;
+  }
+  if (SC) {
+    const why = {empty: "сцена опустела — музыка приглушена", blackout: "затемнение", member_returned: "вернулись свои — музыка вернулась",
+      self_cut: "самомонтаж → новая сцена", full_swap: "сменилась вся компания → новая сцена"};
+    const c = SC.last, ago = c ? Math.max(0, Math.round((s.t || 0) - c.t)) : 0;
+    const what = !c ? "" : c.kind === "cut" ? (c.reason === "blackout" ? "после затемнения → новая сцена" : why[c.reason] || "новая сцена")
+      : c.kind === "light" ? "свет вернулся" : (why[c.reason] || why[c.kind] || c.kind);
+    $("castNote").textContent = `На сцене: ${SC.on_stage} · в составе: ${SC.cast}` + (SC.dark ? " · темно" : "")
+      + (c && ago < 120 ? ` · ${what}, ${ago} с назад` : "");
+    $("castNote").className = c && ago < 30 ? (c.kind === "cut" ? "cut" : c.kind === "dip" ? "dip" : "help") : "help";
+  }
 
   const m = $("meters"); m.innerHTML = "";
   if (!s.input.enabled) m.innerHTML = '<div class="help">Вход выключен</div>';
@@ -412,6 +445,19 @@ for (const id of ["vZoom", "vX", "vY"]) {
   $(id).addEventListener("change", () => { sendView(); setTimeout(() => { viewDragging = false; }, 400); });
 }
 $("vReset").onclick = () => { $("vZoom").value = 1; $("vX").value = 0.5; $("vY").value = 0.5; sendView(); };
+// граница сцены: так же, не чаще 8 раз в секунду
+let boundsDragging = false, boundsTimer = null;
+function sendBounds() {
+  if (boundsTimer) return;
+  boundsTimer = setTimeout(() => { boundsTimer = null; send({ cmd: "stage_bounds", left: [+$("bLt").value, +$("bLb").value],
+    right: [+$("bRt").value, +$("bRb").value], front: [+$("bFl").value, +$("bFr").value] }); }, 120);
+}
+for (const id of ["bLt", "bLb", "bRt", "bRb", "bFl", "bFr"]) {
+  $(id).addEventListener("input", () => { boundsDragging = true; viewDragging = true; sendBounds(); });
+  $(id).addEventListener("change", () => { sendBounds(); setTimeout(() => { boundsDragging = false; viewDragging = false; }, 400); });
+}
+$("bReset").onclick = () => { for (const [id, v] of [["bLt", 0], ["bLb", 0], ["bRt", 1], ["bRb", 1], ["bFl", 1], ["bFr", 1]]) $(id).value = v; sendBounds(); };
+$("castMode").onchange = (e) => send({ cmd: "scene_cast_mode", mode: e.target.value });
 // окно камеры: кадр раз в секунду (только когда камера включена)
 setInterval(() => { if ($("camBox").style.display !== "none" && (viewDragging || Date.now() % 1000 < 260)) $("cam").src = "/camera.png?t=" + Date.now(); }, 250);
 $("modeBtn").onclick = () => send({ cmd: "automation", enabled: !(state && state.automation) });

@@ -19,6 +19,7 @@ from .journal import Journal
 from .media.asr import ASRWorker, Transcript
 from .media.peoplecut import FrameWorker, PeopleCutDetector, PeopleCutEvent
 from .media.scenecut import SceneCutDetector, SceneCutEvent
+from .media.stagecast import CastEvent
 from .media.vad import EnergyVAD, Utterance
 
 ASR_RATE = 16000
@@ -69,6 +70,7 @@ class Listener:
         self.recent: list[dict[str, Any]] = []  # последние реплики для пульта
         self.last_frame: tuple[float, np.ndarray] | None = None  # для окна камеры на пульте
         self.last_cut: dict[str, Any] | None = None  # последнее решение модели «монтажа» — для пульта
+        self.last_cast: dict[str, Any] | None = None  # состав сцены: сколько на сцене, последнее решение
         self.utterances = 0
         if asr_worker:
             asr_worker.on_transcript = self._from_asr_thread
@@ -146,10 +148,13 @@ class Listener:
             if ev:
                 self._post(self._on_scene_cut, ev)
 
-    def _on_people_cut(self, evs: list[PeopleCutEvent]) -> None:
+    def _on_people_cut(self, evs: list[PeopleCutEvent | CastEvent]) -> None:
         """Решения модели «монтажа» → контроллер (режим OFF/SUGGEST/AUTO и кулдаун проверяет он)."""
         det = self.scenecut
         for ev in evs:
+            if isinstance(ev, CastEvent):
+                self._on_cast(ev)
+                continue
             self.last_cut = {"t": round(ev.t, 1), "action": ev.action, "stage": ev.stage, "p": round(ev.p, 2)}
             self.journal.write("scene_cut_detected", detector=getattr(det, "kind", "people"), action=ev.action,
                                stage=ev.stage, t=round(ev.t, 3), t_start=round(ev.t_start, 3),
@@ -162,6 +167,19 @@ class Listener:
                 self.controller.scene_cut_dip("people:dip", ev.p, ev.t)
             elif ev.action == "reject":
                 self.controller.scene_cut_reject("people:reject", ev.p)
+
+    def _on_cast(self, ev: CastEvent) -> None:
+        """Состав сцены → журнал (всё) и контроллер (опустела, вернулись, новая сцена)."""
+        self.journal.write("scene_cast", event=ev.kind, reason=ev.reason or None, t=round(ev.t, 3),
+                           on_stage=ev.on_stage, cast=ev.cast, **ev.detail)
+        if ev.kind in ("dip", "back", "cut", "blackout", "light"):
+            self.last_cast = {"t": round(ev.t, 1), "kind": ev.kind, "reason": ev.reason}
+        if ev.kind == "dip":
+            self.controller.scene_cast_dip(f"cast:{ev.reason}", ev.t)
+        elif ev.kind == "back":
+            self.controller.scene_cast_back(f"cast:{ev.reason}")
+        elif ev.kind == "cut":
+            self.controller.scene_cast_cut(f"cast:{ev.reason}", ev.t)
 
     def _on_scene_cut(self, ev: SceneCutEvent) -> None:
         self.journal.write("scene_cut_detected", t=round(ev.t, 3), t_start=round(ev.t_start, 3),
