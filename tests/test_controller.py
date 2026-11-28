@@ -403,6 +403,19 @@ def test_stop_ai_silences_transition_music_too(system, clock):
     assert c.music.current("music") is None and not c.state.automation_enabled
 
 
+
+def test_stop_all_keeps_silence_until_autopilot(system, clock):
+    """«Стоп всё» — тишина держится: «мозг» не включает музыку снова, пока человек не вернёт автопилот."""
+    c = neutral_auto(system)
+    assert style(c, NOIR, clock).result == "started"
+    c.stop_all()
+    assert c.music.current("music") is None and not c.state.automation_enabled
+    clock.advance(c.music_min_hold + 1)
+    assert style(c, COMEDY, clock).result != "started" and c.music.current("music") is None
+    c.set_automation(True)
+    clock.advance(1)
+    assert style(c, NOIR, clock).result == "started"  # автопилот вернули — AI снова ведёт музыку
+
 # ---- взведение: режим, автоматика и вход проверяются и при срабатывании -----------------------
 def arm_ai(c, effect="camera_shutter"):
     return c.arm(effect, source="ai", scene_id=c.state.scene_id, connection_id=c.state.connection_id)

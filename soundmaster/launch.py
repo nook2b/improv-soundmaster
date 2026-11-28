@@ -16,10 +16,11 @@ import sys
 from pathlib import Path
 from typing import Any
 
-KEYS = ("input", "camera", "output", "asr", "asr_model", "brain", "music")
+KEYS = ("input", "camera", "output", "asr", "asr_model", "brain", "music", "record")
 ASR = ("mlx", "faster", "off")
 BRAIN = ("openai", "gemini", "off")
 MUSIC = ("pool", "lyria")
+RECORD = ("on", "off")
 
 
 def launch_path(cfg) -> Path:
@@ -42,7 +43,8 @@ def check_launch(cfg, d: dict[str, Any]) -> dict[str, Any]:
         if v in (None, ""):
             continue
         v = str(v)
-        if k == "asr" and v not in ASR or k == "brain" and v not in BRAIN or k == "music" and v not in MUSIC:
+        if k == "asr" and v not in ASR or k == "brain" and v not in BRAIN or k == "music" and v not in MUSIC \
+                or k == "record" and v not in RECORD:
             raise ValueError(f"{k}: {v!r} — нет такого варианта")
         if k == "input" and not cfg.rel(f"inputs/{v}.yaml").exists():
             raise ValueError(f"профиль входа {v!r} не найден")
@@ -143,6 +145,8 @@ def options(cfg) -> dict[str, Any]:
         "music": [{"id": "pool", "name": "записанный пул (без интернета для музыки)", "ok": True},
                   {"id": "lyria", "name": "Lyria — живая генерация", "ok": bool(os.environ.get("GEMINI_API_KEY")),
                    "why": "нет ключа GEMINI_API_KEY"}],
+        "record": [{"id": "on", "name": "писать звук и камеру (для разбора и дообучения)", "ok": True},
+                   {"id": "off", "name": "не писать (журнал событий всё равно ведётся)", "ok": True}],
     }
 
 

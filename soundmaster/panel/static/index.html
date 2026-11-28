@@ -102,6 +102,7 @@
   <span class="pill" id="brainPill">Модель —</span>
   <span class="pill" id="feed">Вход —</span>
   <span class="pill" id="out">Выход —</span>
+  <span class="pill" id="recPill">Запись —</span>
   <span class="pill" id="conn">Нет связи</span>
 </header>
 
@@ -206,6 +207,7 @@
       <label>Распознавание речи <select id="lAsr"></select></label>
       <label>«Мозг» <select id="lBrain"></select></label>
       <label>Музыка <select id="lMusic"></select></label>
+      <label>Запись <select id="lRecord"></select></label>
     </div>
     <div class="row" style="margin-top:10px">
       <button id="lApply">Сохранить и перезапустить</button>
@@ -387,6 +389,9 @@ function render(s) {
   } else ab.style.display = "none";
 
   // Служебное
+  $("recPill").textContent = s.recording ? "● Запись" : "Без записи";
+  $("recPill").className = "pill " + (s.recording ? "ok" : "");
+  $("recPill").title = s.recording ? "Звук и камера пишутся в " + s.recording : "Звук и камера не пишутся (выбор — «Запуск и устройства»)";
   $("feed").textContent = `Вход: ${s.input.profile}` + (s.input.error ? " · не открылся" : "");
   $("feed").title = s.clean_actor_feed ? "Чистый звук актёров" : "Общий микрофон: эффекты AI только подсказками";
   $("feed").className = "pill " + (s.input.error ? "bad" : (s.input.enabled ? "ok" : ""));
@@ -498,6 +503,7 @@ async function loadLaunch() {
   fillSelect("lAsr", O.asr.map(a => [a.id, a.name, a.ok, a.why]), C.asr || "");
   fillSelect("lBrain", O.brain.map(a => [a.id, a.name, a.ok, a.why]), C.brain || "");
   fillSelect("lMusic", O.music.map(a => [a.id, a.name, a.ok, a.why]), C.music || "");
+  fillSelect("lRecord", (O.record || []).map(a => [a.id, a.name]), C.record || (launchInfo.recording ? "on" : "off"));
   $("lFound").textContent = O.input_devices.length ? "Найдены входы звука: " + O.input_devices.join(", ") : "Входы звука не найдены.";
   $("lNote").textContent = launchInfo.can_restart ? "" : "Перезапуск с пульта недоступен: выбор сохранится до следующего запуска.";
 }
@@ -505,7 +511,7 @@ $("launchBox").addEventListener("toggle", () => { if ($("launchBox").open && !la
 $("lRefresh").onclick = loadLaunch;
 $("lApply").onclick = async () => {
   const settings = { camera: $("lCamera").value, input: $("lInput").value, output: $("lOutput").value,
-    asr: $("lAsr").value, brain: $("lBrain").value, music: $("lMusic").value };
+    asr: $("lAsr").value, brain: $("lBrain").value, music: $("lMusic").value, record: $("lRecord").value };
   $("lNote").textContent = "Сохраняю…";
   try {
     const r = await fetch("/api/launch", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ settings, restart: true }) });

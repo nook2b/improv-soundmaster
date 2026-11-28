@@ -46,11 +46,12 @@ def test_save_load_validate_and_flags_win(tmp_path):
                               "output": "", "unknown": "x"})
     assert saved == {"camera": "Logitech BRIO", "input": "brio-mic", "asr": "mlx", "music": "pool"}
     assert load_launch(cfg) == saved
-    for bad in ({"asr": "magic"}, {"input": "нет-такого"}, {"camera": "a\nb"}):
+    for bad in ({"asr": "magic"}, {"input": "нет-такого"}, {"camera": "a\nb"}, {"record": "maybe"}):
         with pytest.raises(ValueError):
             check_launch(cfg, bad)
     eff = merge(load_launch(cfg), {"camera": "0", "asr": None})
     assert eff["camera"] == "0" and eff["asr"] == "mlx" and eff["input"] == "brio-mic"  # флаг главнее, остальное — с пульта
+    assert save_launch(cfg, {"record": "off"}) == {"record": "off"}  # запись выключена с пульта
     names = {p["id"]: p["name"] for p in input_profiles(cfg)}
     assert names["brio-mic"].startswith("Микрофоны веб-камеры Logitech Brio")
 

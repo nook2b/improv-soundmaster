@@ -60,6 +60,7 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--zoom", type=float, help="приблизить картинку камеры, напр. 1.3 (меньше закулисья в кадре)")
     r.add_argument("--center", help="центр приближения в долях кадра «x,y», напр. 0.5,0.6 (по умолчанию 0.5,0.5)")
     r.add_argument("--output", help="куда играть: часть имени устройства из списка devices, напр. EarPods")
+    r.add_argument("--record", choices=["on", "off"], help="писать звук и камеру в recordings/ (off — не писать)")
     r.add_argument("--music", choices=["pool", "lyria"],
                    help="pool — музыка только из записанного пула (sounds/pool), lyria — живая генерация")
     r.add_argument("--asr-model", help="модель распознавания (faster: small / large-v3-turbo …)")
@@ -304,10 +305,10 @@ def main(argv: list[str] | None = None) -> int:
     # устройства и режимы — с пульта (config/launch.json); флаги командной строки главнее
     eff = merge(load_launch(cfg), {"input": args.input, "camera": args.camera, "output": args.output,
                                    "asr": args.asr, "asr_model": args.asr_model, "brain": args.brain,
-                                   "music": args.music})
+                                   "music": args.music, "record": args.record})
     app = App(args.config, null_audio=args.null_audio, no_input=args.no_input, input_profile=eff["input"],
               overrides={"asr": eff["asr"], "asr_model": eff["asr_model"], "brain": eff["brain"],
-                         "camera": eff["camera"], "music": eff["music"], "output": eff["output"],
+                         "camera": eff["camera"], "music": eff["music"], "output": eff["output"], "record": eff["record"],
                          "zoom": args.zoom, "center": args.center})
     app.launch = {k: v for k, v in eff.items() if v}
     app.restart_command = restart_argv(args.config, null_audio=args.null_audio, no_input=args.no_input)

@@ -60,7 +60,7 @@ python -m soundmaster import-sounds ПАПКА          # свои звуки (m
 python -m soundmaster make-test-sounds             # тестовые звуки для недостающих
 python -m soundmaster make-music-pool [--only noir/2 --force]  # пул сольных мелодий (ElevenLabs) → sounds/pool/
 python -m soundmaster make-sfx [--only knock] | --choose knock=2  # варианты эффектов/атмосферы (ElevenLabs, config/sfx_prompts.yaml) → sounds/variants/; выбранный → на кнопку
-python -m soundmaster run [--input mac-mic|brio-mic] [--null-audio]
+python -m soundmaster run [--input mac-mic|brio-mic] [--record on|off] [--null-audio]
 python -m soundmaster replay ЗАПИСЬ.mp4|ССЫЛКА --asr mlx [--brain openai|gemini] [--max-seconds N] [--fast]
 python -m soundmaster collect-scenecuts ПЛЕЙЛИСТ [--only-shows] [--limit N] [--labeled]  # примеры «монтажа» (YOLO-pose, звук, DINOv2) → data/scenecut/
 python -m soundmaster label-scenecuts             # разметка роликов в браузере → data/scenecut/labels.json

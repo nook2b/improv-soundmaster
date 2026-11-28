@@ -73,7 +73,7 @@ def autonomy_kwargs(cfg: ShowConfig) -> dict[str, Any]:
 def apply_run_overrides(cfg: ShowConfig, *, asr: str | None = None, asr_model: str | None = None,
                         brain: str | None = None, camera: str | None = None, music: str | None = None,
                         output: str | None = None, zoom: float | None = None,
-                        center: str | None = None) -> None:
+                        center: str | None = None, record: str | None = None) -> None:
     """Флаги командной строки поверх show.yaml — чтобы не править файл ради домашней проверки."""
     if asr:
         listen = cfg.raw.setdefault("listen", {})
@@ -95,6 +95,8 @@ def apply_run_overrides(cfg: ShowConfig, *, asr: str | None = None, asr_model: s
         m["generator_enabled"] = music == "lyria"
         if music == "pool":
             m["generator"] = "none"  # без google-genai и GEMINI_API_KEY
+    if record:  # запись звука и камеры: on / off (с пульта или --record off); журнал событий ведётся всегда
+        cfg.raw.setdefault("recording", {})["enabled"] = record == "on"
     if camera == "off":  # камера выключена с пульта
         cfg.raw.setdefault("video", {})["enabled"] = False
     elif camera:

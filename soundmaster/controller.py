@@ -628,6 +628,12 @@ class Controller:
         self.journal.write("operator", action="stop_channel", channel=channel)
 
     def stop_all(self) -> None:
+        """«Стоп всё»: тишина, и она держится — автопилот выключается (иначе «мозг» по следующей реплике снова
+        поставил бы музыку), подсказки и взведённый эффект снимаются. Вернуть — «Автопилот» (A) или кнопка музыки."""
+        self.set_automation(False)
+        self._drop_suggestions()
+        if self.state.armed:
+            self._disarm("stop_all")
         self.music.stop_all()
         self.engine.mixer.stop_all(fade=0.05)
         self.journal.write("operator", action="stop_all")

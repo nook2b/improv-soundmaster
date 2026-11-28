@@ -160,8 +160,12 @@ def test_cli_replay_by_url(scene_video, tmp_path, monkeypatch):
     assert list((tmp_path / "rec").glob("replay_*_fakeid/report.html"))
 
 
-def test_replay_music_auto_and_scene_cut_changes_music(scene_video, tmp_path):
+def test_replay_music_auto_and_scene_cut_changes_music(scene_video, tmp_path, monkeypatch):
     """Музыка от AI включается сама; «монтаж» в AUTO начинает новую сцену, музыка — в нейтральную."""
+    from soundmaster.music.director import MusicDirector
+
+    # без записей пула, даже если на этом компьютере sounds/pool есть (иначе запись грузится в фоне)
+    monkeypatch.setattr(MusicDirector, "pool_tracks", lambda self, genre: [])
     music = {"type": "music", "id": None, "reason": "фотограф", "confidence": "high",
              "genre": "comedy", "mood": "playful", "energy": "medium", "tempo": "medium",
              "instrument": "ukulele"}

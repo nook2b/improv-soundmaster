@@ -157,6 +157,8 @@ def test_run_flags_override_show_yaml():
     assert cfg.raw["listen"]["asr"] == "faster" and cfg.raw["listen"]["faster_model"] == "large-v3-turbo"
     assert cfg.raw["brain"]["provider"] == "openai"
     assert cfg.raw["video"] == {**cfg.raw["video"], "enabled": True, "camera": "Logitech BRIO"}
+    apply_run_overrides(cfg, record="off")
+    assert cfg.raw["recording"]["enabled"] is False  # запись выключена с пульта: звук и камера не пишутся
 
 
 def test_panel_genre_button_plays_pool(tmp_path):

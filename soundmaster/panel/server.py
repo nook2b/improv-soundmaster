@@ -109,7 +109,7 @@ def make_web_app(app: App) -> web.Application:
 
         opts = await asyncio.to_thread(options, app.cfg)
         return web.json_response({"options": opts, "current": app.launch, "saved": load_launch(app.cfg),
-                                  "can_restart": bool(app.restart_command)})
+                                  "can_restart": bool(app.restart_command), "recording": app.recorder is not None})
 
     async def launch_post(req: web.Request) -> web.Response:
         """Сохранить выбор с пульта и (по желанию) перезапуститься с ним."""
