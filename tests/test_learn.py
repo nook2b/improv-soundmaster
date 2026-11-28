@@ -455,7 +455,7 @@ def test_local_recording_plays_from_disk(tmp_path):
     assert videos(data, recs)[0]["local"] is True and videos(data)[0].get("local") is None
     mp4 = playable(rec / "camera.mkv")
     assert mp4.suffix == ".mp4" and mp4.stat().st_size > 0 and playable(rec / "camera.mkv") == mp4  # второй раз — готовый
-    assert "class LocalPlayer" in PAGE and 'id="lv"' in PAGE
+    assert "class LocalPlayer" in PAGE and 'id="lv"' in PAGE and 'controls hidden' in PAGE  # кнопки плеера
 
     async def fetch():
         async with TestClient(TestServer(make_app(data, tmp_path / "clips", recordings=recs))) as c:
@@ -465,3 +465,11 @@ def test_local_recording_plays_from_disk(tmp_path):
             return ok.status, len(body), missing.status
     status, n, missing = asyncio.run(fetch())
     assert status == 206 and n == 100 and missing == 404  # перемотка — запросами Range
+
+
+def test_kinds_file_is_service_not_video(tmp_path):
+    """kinds.json (вид монтажа по моменту: тег-аут, проход…) — служебный файл, а не собранное видео."""
+    from soundmaster.learn.label import KINDS, load_items, videos
+
+    (tmp_path / "kinds.json").write_text(json.dumps({"run_x": {"16.7": "tag_out"}}), encoding="utf-8")
+    assert videos(tmp_path) == [] and load_items(tmp_path) == [] and "tag_out" in KINDS

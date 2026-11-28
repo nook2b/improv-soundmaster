@@ -50,6 +50,15 @@ effects:
     hotkey: "3"
     cooldown: 5
 
+  phone_mobile:
+    label: Мобильный
+    file: sfx/phone_mobile.wav
+    channel: sfx
+    class: context
+    mode: SUGGEST
+    hotkey: "8"
+    cooldown: 5
+
   knock:
     label: Стук в дверь
     file: sfx/knock.wav
@@ -251,35 +260,41 @@ music_pool:
     - calm/low/slow/electric | warm clean tone, soft reverb, unhurried modern
     - mysterious/low/slow/kalimba | quietly curious, distant
     - playful/low/medium/marimba | light everyday bounce, low register, soft mallets
-    - calm/low/slow/vibraphone | relaxed contemporary, soft mallets, long decay
+    - happy/medium/medium/vibraphone | bright everyday, flowing mallet melody
     - nostalgic/low/slow/rhodes | warm single notes, gentle and thoughtful
     - tender/low/slow/harp | high register, delicate
     - happy/low/medium/mandolin | light and friendly, soft plucked single notes
-    - calm/low/slow/cello | lowest register, long soft held notes
+    - happy/medium/medium/cello | warm lively bowed melody, middle register
     - playful/low/medium/pizzicato | light everyday curiosity, high register
     - calm/low/slow/glockenspiel | soft, sparse, airy
     - calm/low/slow/synth | soft warm analog tone, modern lo-fi feel, high register
     - tender/low/slow/celesta | quiet and light, everyday warmth
+    - happy/medium/fast/guitar | bouncy fingerpicked melody, sunny
+    - playful/medium/fast/marimba | busy everyday bustle
+    - happy/medium/medium/mandolin | lively picked tune
   drama:
     - sad/low/slow/cello | low register, long sustained bowed notes, slowly descending
     - tender/low/slow/piano | high register, single notes with long pauses
     - anxious/low/slow/violin | very high register, soft held harmonics
-    - nostalgic/low/slow/clarinet | low chalumeau register, soft and breathy, bittersweet
+    - tender/low/medium/clarinet | hopeful, warm middle register, gently rising
   comedy:
     - playful/low/medium/bassoon | low register, short detached notes, clumsy but gentle
-    - absurd/low/medium/clarinet | low register, short playful staccato with rests
+    - absurd/medium/medium/clarinet | silly bouncing staccato, cheeky
     - playful/low/slow/ukulele | hesitant short phrases, awkward pauses
     - happy/low/medium/pizzicato | high register, light tiptoeing
+    - playful/medium/fast/pizzicato | quick scurrying
   noir:
     - mysterious/low/slow/saxophone | 1940s film noir, smoky blue notes, long breaths
     - tense/low/slow/doublebass | low slow walking pizzicato, sparse
     - nostalgic/low/slow/trumpet | muted, distant, smoky
     - ominous/low/slow/vibraphone | dark, slow, long decay
+    - calm/low/medium/synth | late night, soft, cold detective night
   thriller:
     - anxious/low/slow/cello | low register, slow repeating two-note ostinato
     - tense/low/slow/violin | very high register, quiet held harmonics, slight dissonance
     - ominous/low/slow/synth | low soft pulse, cold
     - mysterious/low/slow/piano | lowest register, isolated notes, wide gaps
+    - tense/low/slow/guitar | low bass strings, sparse
   horror:
     - ominous/low/slow/saw | wavering eerie long notes
     - ominous/low/slow/piano | lowest register, isolated notes, wide gaps
@@ -290,53 +305,62 @@ music_pool:
     - tender/low/slow/guitar | nylon strings, soft fingerpicked single notes
     - nostalgic/low/slow/harp | high register, dreamy
     - sad/low/slow/violin | high register, soft, parting
+    - happy/medium/medium/guitar | light flirty bossa feel, nylon strings
   western:
-    - sad/low/slow/harmonica | lonesome, single breathy notes, long pauses
+    - happy/medium/medium/harmonica | cheerful trotting-horse rhythm
     - nostalgic/low/slow/slideguitar | sunset, dusty and slow
-    - tense/low/slow/guitar | low bass strings, sparse, before a showdown
+    - happy/medium/medium/guitar | bouncy country fingerpicking, sunny trail
     - happy/low/medium/banjo | relaxed saloon, light plucked notes
+    - happy/medium/fast/banjo | hoedown
   action:
     - tense/low/medium/cello | low register, steady repeating ostinato, chase
-    - anxious/low/medium/synth | low soft pulse, urgent but quiet
+    - tense/medium/fast/synth | driving single-voice arpeggio, chase
     - playful/low/medium/pizzicato | hurried light plucked notes
     - tense/low/medium/doublebass | low pizzicato, steady driving pulse
+    - tense/high/fast/cello | galloping chase ostinato
   fantasy:
     - calm/low/slow/lute | wandering travel, gentle plucked folk motif
     - mysterious/low/slow/harp | high register, magical, sparse
     - happy/low/medium/hurdygurdy | cosy tavern, gentle and friendly
     - mysterious/low/slow/flute | wooden flute, low breathy register, ancient
+    - happy/medium/fast/lute | tavern jig
   scifi:
     - mysterious/low/slow/theremin | high register, slow gliding long notes
-    - calm/low/slow/synth | space, high soft sine tone, weightless
+    - calm/low/slow/synth | space, high soft sine tone, weightless, one single voice only, nothing else
     - anxious/low/slow/synth | cold technology, low quiet pulse
-    - calm/low/slow/celesta | wonder, high and sparse
+    - calm/low/slow/celesta | wonder, high and sparse, celesta alone, no other instruments
   cartoon:
-    - playful/low/medium/glockenspiel | light cheerful phrase with rests
+    - playful/medium/fast/glockenspiel | cheerful hopping motif
     - mysterious/low/slow/pizzicato | sneaking, tiptoeing
     - happy/low/medium/marimba | bouncy, soft mallets
     - absurd/low/medium/clarinet | low register, silly staccato
+    - absurd/medium/fast/bassoon | clumsy hurried waddle
   lounge:
     - calm/low/slow/piano | relaxed jazz, single notes, high register
     - tender/low/slow/vibraphone | soft late-night jazz, long decay
     - nostalgic/low/slow/saxophone | low register, soft and breathy, late evening
     - calm/low/slow/doublebass | slow relaxed walking pizzicato
+    - playful/medium/medium/vibraphone | light swing
   period:
     - happy/low/medium/harpsichord | courtly reception, light minuet motif
     - mysterious/low/slow/lute | palace intrigue, sparse
     - sad/low/slow/violin | baroque lament, high register, soft
-    - triumphant/low/slow/horn | solemn, distant, soft
+    - triumphant/low/slow/horn | very slow and broad, solemn, distant, long held notes
+    - playful/medium/fast/harpsichord | lively baroque gigue
   folk:
     - happy/low/medium/accordion | cheerful village, soft bellows
-    - playful/low/medium/balalaika | sly and light
+    - playful/medium/fast/balalaika | quick plucked village dance tune
     - sad/low/slow/accordion | wistful longing, slow
     - calm/low/slow/mandolin | cosy, soft tremolo
+    - happy/medium/fast/accordion | lively village polka
   epic:
-    - triumphant/low/slow/horn | noble, distant, soft
+    - triumphant/medium/medium/horn | heroic rising call, confident
     - sad/low/slow/cello | loss, low register, long held notes
     - tense/low/slow/cello | before the battle, low steady ostinato
-    - nostalgic/low/slow/flute | ancient oath, low breathy register
+    - nostalgic/low/slow/flute | ancient oath, very slow, long breaths, low breathy register
+    - triumphant/high/fast/cello | heroic gallop
   electronic:
-    - calm/low/medium/synth | late night, soft
+    - happy/medium/fast/synth | upbeat bouncy riff
     - mysterious/low/medium/synth | cold, hypnotic
     - happy/low/medium/synth | gentle drive
     - nostalgic/low/medium/synth | dreamy

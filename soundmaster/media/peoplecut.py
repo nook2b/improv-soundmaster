@@ -19,6 +19,7 @@ PassFinder находит «крупный человек прошёл попе�
 from __future__ import annotations
 
 import queue
+from pathlib import Path
 import threading
 from collections import deque
 from dataclasses import dataclass, field
@@ -29,7 +30,8 @@ import numpy as np
 from ..learn.model import FAST_AFTER, FULL_AFTER, CutModel, Policy, features_at
 from ..learn.passes import Box, LivePasses, PassCandidate, PassConfig, is_scenecut_candidate
 from .scenecut import SceneCutConfig, SceneCutDetector
-from .stagecast import NO_VIEW, CastEvent, StageBounds, StageBrightness, StageCast, StageCastConfig, View
+from .stagecast import (NO_VIEW, CastEvent, StageBounds, StageBrightness, StageCast, StageCastConfig, View,
+                        view_to_full)
 
 MAX_SPAN = LivePasses.MAX_SPAN
 BEFORE_KEEP = 6.0  # сколько секунд рамок держать до начала прохода (признакам нужно 3 с)
@@ -82,6 +84,8 @@ class PeopleCutDetector:
         self.cast = cast  # состав сцены по тем же рамкам
         self.view: Callable[[], View] = lambda: NO_VIEW  # приближение камеры (живой режим — с CameraReader)
         self._brightness = StageBrightness()
+        self.reid = None  # AppearanceWorker: описания внешности людей для состава сцены (media/reid.py)
+        self._last_reid = -1e9
         self.scene_start = scene_start
         self.pass_cfg = PassConfig()
         self.passes = LivePasses(FAST_AFTER, FULL_AFTER, self.pass_cfg)
@@ -97,7 +101,7 @@ class PeopleCutDetector:
     def kind(self) -> str:
         return "pixel" if self.fallback else "people"
 
-    def push(self, t: float, rgb: np.ndarray) -> list[PeopleCutEvent | CastEvent]:
+    def push(self, t: float, rgb: np.ndarray, full: np.ndarray | None = None) -> list[PeopleCutEvent | CastEvent]:
         if self.fallback:
             ev = self.fallback.push(t, rgb)
             return [PeopleCutEvent("cut", ev.t, ev.t_start, ev.t, ev.confidence, "pixel")] if ev else []
@@ -118,6 +122,14 @@ class PeopleCutDetector:
                 view = self.view()
                 pose = getattr(self.people, "last_pose", None) or {}
                 out += self.cast.push(t, kept, pose, self._brightness(rgb, self.cast.bounds, view), view)
+                if self.reid is not None and t - self._last_reid >= self.cast.cfg.reid_every:
+                    # вырезки — из полного кадра (в кадре для YOLO далёкий актёр — 50–100 точек в высоту)
+                    self._last_reid = t
+                    people = {k: view_to_full(b, view) for k, b in kept.items()
+                              if self.cast.places.get(k) in ("stage", "wings")}
+                    if people:
+                        self.reid.submit(t, full if full is not None else rgb,
+                                         people if full is not None else kept)
         return out + self.step(t)
 
     def boxes(self, t: float, boxes: dict[int, Box], pose: dict[int, list[float]] | None = None) -> dict[int, Box]:
@@ -177,19 +189,19 @@ class FrameWorker:
         self._thread: threading.Thread | None = None
         self.dropped = 0
 
-    def submit(self, t: float, rgb: np.ndarray) -> None:
+    def submit(self, t: float, rgb: np.ndarray, full: np.ndarray | None = None) -> None:
         if self._thread is None:
             self._thread = threading.Thread(target=self._run, name="peoplecut", daemon=True)
             self._thread.start()
         try:
-            self._q.put_nowait((t, rgb))
+            self._q.put_nowait((t, rgb, full))
         except queue.Full:
             try:
                 self._q.get_nowait()
                 self.dropped += 1
             except queue.Empty:
                 pass
-            self._q.put_nowait((t, rgb))
+            self._q.put_nowait((t, rgb, full))
 
     def stop(self) -> None:
         if self._thread:
@@ -227,11 +239,9 @@ class LazyYolo:
 
 
 def make_scenecut(sc: dict, scene_start: Callable[[], float], cast: dict | None = None,
-                  bounds: StageBounds | None = None):
+                  bounds: StageBounds | None = None, models_dir: Path | None = None):
     """Детектор из раздела scene_cut show.yaml: kind people (модель) или pixel (старый).
     cast — раздел scene_cast (состав сцены по тем же рамкам; только у people), bounds — граница сцены."""
-    from pathlib import Path
-
     pixel_cfg = SceneCutConfig.from_dict(sc.get("detector"))
     if str(sc.get("kind", "people")) == "people":
         pc = PeopleCutConfig.from_dict(sc.get("people"))
@@ -240,5 +250,12 @@ def make_scenecut(sc: dict, scene_start: Callable[[], float], cast: dict | None 
             path = Path(__file__).resolve().parents[2] / pc.model  # путь от корня проекта, а не от папки запуска
         if path.exists():
             stage = StageCast(StageCastConfig.from_dict(cast), bounds, scene_start) if cast is not None else None
-            return PeopleCutDetector(CutModel.load(path), LazyYolo(pc.yolo), pc, scene_start, pixel_cfg, stage)
+            det = PeopleCutDetector(CutModel.load(path), LazyYolo(pc.yolo), pc, scene_start, pixel_cfg, stage)
+            if stage is not None and stage.cfg.reid:
+                from .reid import AppearanceNet, AppearanceWorker, weights_path
+
+                mdir = models_dir or Path(__file__).resolve().parents[2] / "models"
+                # сеть и веса грузятся в потоке узнавания при первом кадре; не вышло — состав по месту, как раньше
+                det.reid = AppearanceWorker(lambda: AppearanceNet(weights_path(mdir)), stage.appearance)
+            return det
     return SceneCutDetector(pixel_cfg)

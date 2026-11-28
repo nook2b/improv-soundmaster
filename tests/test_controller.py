@@ -633,3 +633,19 @@ def test_scene_cast_modes(system, clock):
     c.new_scene(source="people:cut")  # проход только что сменил сцену — по составу второй раз не меняем
     assert c.scene_cast_cut("cast:self_cut").blocked_by == "scene_just_started"
     assert c.snapshot()["scene_cast_mode"] == "AUTO"
+
+
+def test_effects_off_switch_blocks_ai_and_keeps_buttons(system, clock):
+    """«Эффекты AI: выкл» — ни подсказок, ни взведения, ни срабатывания; кнопки работают."""
+    c = system[0](clean=True)
+    c.set_mode("camera_shutter", "AUTO")
+    assert arm_ai(c).blocked_by is None
+    c.set_effects_auto(False)
+    assert c.state.armed is None and c.snapshot()["effects_auto"] is False
+    assert arm_ai(c).blocked_by == "effects_off"
+    d = c.ai_effect("doorbell", scene_id=c.state.scene_id, connection_id=c.state.connection_id,
+                    t_input_ref=clock.now())
+    assert d.blocked_by == "effects_off" and not c.state.suggestions
+    assert c.manual_play("doorbell").result == "played"
+    c.set_effects_auto(True)
+    assert arm_ai(c).blocked_by is None

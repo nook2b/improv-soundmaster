@@ -124,10 +124,14 @@ class ScriptedASR(ASR):
 
     def __init__(self, lines: list[tuple[float, float, str]]):
         self.lines = lines
+        self._used: set[int] = set()
 
     def transcribe(self, audio: np.ndarray, t_start: float = 0.0, t_end: float = 0.0) -> str:
-        parts = [txt for a, b, txt in self.lines if a < t_end and b > t_start]
-        return " ".join(parts)
+        # строка уходит один раз — в первую фразу, которая с ней пересекается (длинная строка расшифровки
+        # на несколько фраз VAD раньше повторялась в каждой — «мозг» видел реплику по 3–5 раз)
+        hit = [i for i, (a, b, _) in enumerate(self.lines) if a < t_end and b > t_start and i not in self._used]
+        self._used.update(hit)
+        return " ".join(self.lines[i][2] for i in hit)
 
     def warmup(self) -> None:
         pass

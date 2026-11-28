@@ -95,7 +95,9 @@ def apply_run_overrides(cfg: ShowConfig, *, asr: str | None = None, asr_model: s
         m["generator_enabled"] = music == "lyria"
         if music == "pool":
             m["generator"] = "none"  # без google-genai и GEMINI_API_KEY
-    if camera:
+    if camera == "off":  # камера выключена с пульта
+        cfg.raw.setdefault("video", {})["enabled"] = False
+    elif camera:
         video = cfg.raw.setdefault("video", {})
         video["enabled"] = True
         video["camera"] = camera
@@ -151,6 +153,8 @@ class App:
                  input_profile: str | None = None, overrides: dict[str, Any] | None = None):
         self.cfg = load_show_config(config_path)
         apply_run_overrides(self.cfg, **(overrides or {}))
+        self.launch: dict[str, Any] = {}  # настройки запуска, с которыми работает программа (для пульта)
+        self.restart_command: list[str] | None = None  # как перезапуститься с пульта (задаёт команда run)
         self.clock = Clock()
         self.show_id = datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
 
@@ -252,6 +256,7 @@ class App:
                                        capture_size=str(vcfg.get("capture_size", "1280x720")),
                                        zoom=float(view["zoom"]),
                                        center=(float(view["center"][0]), float(view["center"][1])),
+                                       pass_full=True,  # вырезки людей для узнавания — из полного кадра
                                        record=(self.run_dir / "camera.mkv"
                                                if self.recorder and vcfg.get("record", True) else None))
             if isinstance(scenecut, PeopleCutDetector):
@@ -291,6 +296,8 @@ class App:
             self.camera.stop()
         if self.listener and self.listener.cut_worker:
             self.listener.cut_worker.stop()
+        if self.listener and getattr(self.listener.scenecut, "reid", None):
+            self.listener.scenecut.reid.stop()
         if self.listener and self.listener.asr_worker:
             self.listener.asr_worker.stop()
         if self.scheduler:
@@ -317,6 +324,28 @@ class App:
                 self.capture = None
                 self.input_error = f"{type(e).__name__}: {e}"
                 self.journal.write("input_error", error=self.input_error)
+
+    def restart(self) -> None:
+        """Перезапуск с настройками запуска, сохранёнными с пульта (config/launch.json): камера, звук,
+        распознавание открываются при запуске. Всё закрывается (запись камеры — правильно), процесс заменяется."""
+        import os
+
+        cmd = self.restart_command
+        if not cmd:
+            return
+        self.journal.write("operator", action="restart")
+        try:
+            if self.camera:
+                self.camera.stop()
+            if self.listener and self.listener.cut_worker:
+                self.listener.cut_worker.stop()
+            if self.listener and getattr(self.listener.scenecut, "reid", None):
+                self.listener.scenecut.reid.stop()
+            if self.listener and self.listener.asr_worker:
+                self.listener.asr_worker.stop()
+            self.stop()
+        finally:
+            os.execv(cmd[0], cmd)
 
     def stop(self) -> None:
         self.music.stop_all()
@@ -350,6 +379,15 @@ class App:
     @property
     def stage_bounds(self) -> StageBounds | None:
         return self.stage_cast.bounds if self.stage_cast else None
+
+    def reid_state(self) -> str:
+        """Узнавание по внешности для пульта: работает / загружается / выключено / ошибка."""
+        w = getattr(self.listener.scenecut, "reid", None) if self.listener else None
+        if w is None:
+            return "выключено"
+        if w.error:
+            return "ошибка: " + w.error
+        return "работает" if self.stage_cast and self.stage_cast.reid_on else "загружается"
 
     def load_stage_bounds(self) -> StageBounds:
         try:
@@ -412,7 +450,7 @@ class App:
             if self.listener and self.listener.scenecut else None,
             "scene_cut_error": getattr(self.listener.scenecut, "error", None) if self.listener else None,
             "scene_cut_last": self.listener.last_cut if self.listener else None,
-            "scene_cast": ({**self.stage_cast.status(), "last": self.listener.last_cast}
+            "scene_cast": ({**self.stage_cast.status(), "last": self.listener.last_cast, "reid": self.reid_state()}
                            if self.stage_cast and self.listener else None),
             "stage_bounds": self.stage_bounds.to_dict() if self.stage_bounds else None,
             "camera": bool(self.camera),

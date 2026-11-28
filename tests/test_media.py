@@ -318,3 +318,77 @@ def test_camera_zoom_crop_and_run_flags():
 
     apply_run_overrides(Cfg, zoom=1.3, center="0.5,0.6")
     assert Cfg.raw["video"]["zoom"] == 1.3 and Cfg.raw["video"]["center"] == [0.5, 0.6]
+
+
+def test_scripted_asr_line_goes_out_once():
+    """Строка расшифровки, которая перекрывает несколько фраз VAD, уходит один раз, а не в каждую."""
+    from soundmaster.media.asr import ScriptedASR
+
+    a = ScriptedASR([(0.0, 5.0, "длинная реплика"), (5.5, 6.0, "короткая")])
+    assert a.transcribe(None, 0.5, 2.0) == "длинная реплика"
+    assert a.transcribe(None, 2.5, 4.0) == ""  # та же строка второй раз не приходит
+    assert a.transcribe(None, 5.4, 6.2) == "короткая"
+
+
+def test_camera_mode_picked_from_supported_list():
+    """macOS: Brio не принимает «-framerate 30» (у неё 30.000030) — берём режим из списка ffmpeg."""
+    from soundmaster.media.ffmpeg import camera_hint, pick_camera_mode
+
+    lines = ["[avfoundation @ 0x1] Selected framerate (30.000000) is not supported by the device.",
+             "[avfoundation @ 0x1] Supported modes:",
+             "[avfoundation @ 0x1]   640x480@[5.000000 30.000030]fps",
+             "[avfoundation @ 0x1]   1280x720@[5.000000 30.000030]fps",
+             "[avfoundation @ 0x1]   1920x1080@[60.000240 60.000240]fps"]
+    assert pick_camera_mode(lines, "1280x720", 30) == ("1280x720", "30.000030")
+    assert pick_camera_mode(lines[-1:], "1280x720", 30) == ("1920x1080", "60.000240")
+    assert pick_camera_mode(["Input/output error"], "1280x720", 30) is None
+    assert "не найдена" in camera_hint(["Video device not found"], "BRIO")
+    assert "Камера" in camera_hint([], "BRIO")  # молча завершился — подсказка про разрешение
+
+
+def test_camera_restarts_with_supported_mode(monkeypatch):
+    import sys as _sys
+
+    from soundmaster.media import ffmpeg as ff
+
+    w, h = 8, 6
+    frame = w * ff.ZOOM_RES * h * ff.ZOOM_RES * 3
+    calls = []
+    real_popen = ff.subprocess.Popen
+
+    def popen(cmd, **k):
+        calls.append(cmd)
+        if len(calls) == 1:  # первая попытка: камера отказала и перечислила режимы
+            script = ("import sys\nsys.stderr.write('Selected framerate (30.000000) is not supported\\n"
+                      "Supported modes:\\n  1280x720@[5.000000 30.000030]fps\\n')\n")
+        else:
+            script = f"import sys\nsys.stdout.buffer.write(bytes({frame * 2}))\n"
+        return real_popen([_sys.executable, "-c", script], **k)
+
+    monkeypatch.setattr(ff.subprocess, "Popen", popen)
+    monkeypatch.setattr(ff, "camera_input_args", lambda cam, size, fps: ["-framerate", str(fps), "-video_size", size])
+    got = []
+    cam = ff.CameraReader("BRIO", 5, w, h, lambda t, rgb: got.append(1), FakeClock(0))
+    cam.start()
+    cam._thread.join(timeout=10)
+    assert len(calls) == 2 and "30.000030" in calls[1] and len(got) == 2
+    assert cam.capture_fps == "30.000030"
+    cam.stop()
+
+
+def test_camera_name_without_uid_tail(monkeypatch):
+    """Новые ffmpeg на Mac: «FaceTime HD Camera [uid:…]» в списке, открыть можно только «FaceTime HD Camera»."""
+    from soundmaster import launch
+    from soundmaster.media import ffmpeg as ff
+
+    name = "FaceTime HD Camera [uid:3F45E80A-0176-46F7-B185-BB9E2C0E82E3]"
+    assert ff.camera_name(name) == "FaceTime HD Camera"
+    assert ff.camera_name("Logitech BRIO") == "Logitech BRIO"
+    monkeypatch.setattr(ff.sys, "platform", "darwin")
+    assert ff.camera_input_args(name, "1280x720", 30)[-1] == "FaceTime HD Camera:none"
+    text = ("[AVFoundation indev @ 0x1] AVFoundation video devices:\n"
+            f"[AVFoundation indev @ 0x1] [0] {name}\n"
+            "[AVFoundation indev @ 0x1] [1] Logitech BRIO [uid:0x1100046d085e]\n"
+            "[AVFoundation indev @ 0x1] [2] Capture screen 0\n"
+            "[AVFoundation indev @ 0x1] AVFoundation audio devices:\n")
+    assert launch.parse_cameras(text) == ["FaceTime HD Camera", "Logitech BRIO"]

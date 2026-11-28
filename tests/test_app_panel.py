@@ -319,7 +319,7 @@ def test_stage_bounds_from_panel_and_camera_view_in_journal(tmp_path, monkeypatc
                             cast=StageCast(bounds=app.load_stage_bounds()))
     app.listener = Listener(app.controller, app.journal, app.clock, None, scenecut=det)
     res = handle_command(app, {"cmd": "stage_bounds", "left": [0.1, 0.2], "right": [0.9, 0.8], "front": [1, 1]})
-    assert res["result"] == {"left": [0.1, 0.2], "right": [0.9, 0.8], "front": None}
+    assert res["result"] == {"left": [0.1, 0.2], "right": [0.9, 0.8], "front": None, "floor": None}
     assert det.cast.bounds.left == (0.1, 0.2)
     assert app.load_stage_bounds() == det.cast.bounds  # запомнилось в stage_bounds.json
     assert handle_command(app, {"cmd": "scene_cast_mode", "mode": "SUGGEST"})["result"] == "SUGGEST"

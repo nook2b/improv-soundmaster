@@ -1,0 +1,134 @@
+# Запросы к ElevenLabs Sound Effects для кнопок пульта: `python -m soundmaster make-sfx`.
+# Варианты пишутся в sounds/variants/<id>/<n>.mp3; выбранный ставится на кнопку:
+# `python -m soundmaster make-sfx --choose knock=2` (→ файл из registry.yaml, wav).
+# id — как в registry.yaml (effects / music_states); новые id без записи в реестре — кандидаты в новые кнопки.
+# Эффекты — сухие, крупно, без хвоста и музыки; атмосфера — ровная петля под речь, без резких событий.
+defaults:
+  effect: { seconds: 2.5, influence: 0.6, style: "close-miked, dry room, no reverb tail, no music, isolated sound effect" }
+  ambience: { seconds: 30, influence: 0.45, loop: true,
+              style: "steady seamless background ambience loop, constant level, no sudden loud events, no music, no speech intelligible" }
+
+sounds:
+  knock:
+    label: Стук в дверь
+    variants:
+      - three firm knocks on a wooden door
+      - impatient rapid knocking on a wooden apartment door
+      - two timid quiet knocks on a wooden door
+      - heavy loud pounding on a thick wooden door with a fist
+
+  doorbell:
+    label: Дверной звонок
+    variants:
+      - classic two-tone ding-dong doorbell
+      - old electric buzzer doorbell, short ring
+      - modern apartment doorbell chime, short melody
+      - mechanical bicycle-style ring doorbell on an old door
+
+  phone_ring:
+    label: Телефон (старый)
+    seconds: 4
+    variants:
+      - old rotary telephone bell ringing twice
+      - vintage 1970s desk telephone ringing, mechanical bell
+      - old soviet wall telephone ringing
+
+  phone_mobile:
+    label: Мобильный (рингтон)
+    seconds: 4
+    variants:
+      - modern smartphone ringtone, simple marimba melody, from a phone speaker
+      - classic early 2000s mobile phone polyphonic ringtone
+      - generic modern phone ringing tone from a small speaker
+
+  phone_vibrate:
+    label: Вибрация телефона
+    seconds: 3
+    # раунд 2: первые были тихие и неразборчивые
+    variants:
+      - loud clear smartphone vibration buzzing on a hard wooden table, three short rattling buzzes
+      - phone vibrating and rattling on a glass table, bzzz bzzz
+      - mobile phone vibration alert on a desk, two long buzzes, close
+      - phone vibrating on a table and slowly sliding, rattling buzz
+
+  camera_shutter:
+    label: Затвор
+    seconds: 2
+    # раунд 2 (Иван): «не похоже на фотоаппарат, нужен щелчок плюс вспышка»
+    variants:
+      - camera shutter click followed by a photo flash firing and its high-pitched recharge whine
+      - press photographer camera, sharp shutter click and flash pop
+      - vintage flashbulb pop with a camera shutter click
+      - point-and-shoot camera taking a photo, shutter click, flash pop, then electronic flash charging whine
+      # раунд 3 (Иван): «цифровой фотоаппарат»
+      - modern digital camera taking a photo, autofocus double beep then crisp shutter click
+      - compact digital camera, electronic shutter click sound with a short flash pop
+      - digital SLR camera, quick beep-beep focus confirmation and mechanical mirror shutter clack
+
+  hit:
+    label: Удар
+    seconds: 1.5
+    # раунд 2: первые не подошли
+    variants:
+      - classic movie punch sound effect, whoosh and heavy meaty punch impact
+      - slapstick comedy punch, quick swish and cartoon bonk
+      - stage combat face punch, sharp thwack
+      - kung fu movie punch, fast whoosh and snappy hit
+
+  fall:
+    label: Падение
+    seconds: 2.5
+    # раунд 2: первые не подошли
+    variants:
+      - person tripping and falling flat on a wooden stage floor, loud body thump
+      - cartoon slapstick fall, comedic slide whistle down then a crash
+      - person falling down a few steps, tumbling thuds
+      - someone collapsing onto a wooden floor with a heavy thud and a groan-free impact
+
+  magic:
+    label: Магия
+    seconds: 3
+    variants:
+      - magical sparkle shimmer, fairy dust twinkle
+      - magic spell whoosh with chime
+      - mysterious magical transformation sound, soft glittering rise
+
+  gunshot:
+    label: Выстрел
+    seconds: 2
+    variants:
+      - single pistol gunshot, indoor
+      - old western revolver single shot with ricochet
+      - single cartoon-style toy gun pop
+
+  scene_end:
+    label: Отбивка
+    seconds: 2
+    variants:
+      - short comedic sting, rimshot ba-dum-tss
+      - short orchestral hit sting ending
+      - short bright tada fanfare sting
+
+  restaurant:
+    label: Ресторан (атмосфера)
+    type: ambience
+    variants:
+      - indoor restaurant ambience, muffled murmur of many people talking, cutlery on plates, glasses clinking softly
+      - quiet upscale restaurant, soft murmur of conversations, occasional cutlery
+      - busy diner indoor ambience, chatter, dishes, coffee cups
+
+  restaurant_outside:
+    label: Кафе на улице (атмосфера)
+    type: ambience
+    variants:
+      - outdoor street cafe ambience, murmur of people, coffee cups on saucers, birds singing, distant street
+      - sunny terrace cafe, soft chatter, spoons in cups, birdsong in trees
+      - european street cafe in the morning, quiet talk, cups, sparrows chirping, distant footsteps
+
+  rain:
+    label: Дождь (атмосфера)
+    type: ambience
+    variants:
+      - steady medium rain falling outside, no thunder
+      - rain on a window seen from inside a quiet room
+      - light gentle rain on leaves and pavement

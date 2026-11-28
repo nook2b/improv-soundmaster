@@ -74,12 +74,18 @@ def main(argv: list[str] | None = None) -> int:
     rp.add_argument("--brain", choices=["openai", "gemini", "off"], help="облачная модель (по умолчанию — из show.yaml)")
     rp.add_argument("--transcript", help="готовая расшифровка вместо распознавания: строки «0:12-0:15 текст»")
     rp.add_argument("--fast", action="store_true", help="быстрее реального времени (только без облачной модели)")
+    rp.add_argument("--content-only", action="store_true",
+                    help="с --fast: облачная модель тоже работает — проверка того, что она понимает и выбирает; "
+                         "задержки при этом не настоящие (для них — реальный темп)")
     rp.add_argument("--scene-cut", choices=["OFF", "SUGGEST", "AUTO"], help="режим «монтажа» для прогона")
     rp.add_argument("--scene-cut-detector", choices=["people", "pixel"],
                     help="чем ловить «монтаж»: обученной моделью (people) или старым детектором по пикселям")
     rp.add_argument("--clean-feed", action="store_true", help="считать звук чистым (как с петличек)")
     rp.add_argument("--no-video", action="store_true", help="не анализировать картинку")
     rp.add_argument("--max-seconds", type=float, help="прогнать только начало записи")
+    rp.add_argument("--start-seconds", type=float, default=0.0, help="начать с этой секунды записи")
+    rp.add_argument("--cuts", help="файл с известными сменами сцены (секунды записи, по одной в строке) — "
+                    "проверка «мозга» по настоящим сценам, без ошибок детектора (обычно с --no-video)")
     ch = sub.add_parser("check", help="проверить конфигурацию")
     ch.add_argument("--input", help=input_help)
     m = sub.add_parser("make-test-sounds", help="создать тестовые звуки")
@@ -96,6 +102,12 @@ def main(argv: list[str] | None = None) -> int:
     mp.add_argument("--parallel", type=int, help="сколько записывать одновременно (elevenlabs — 2, lyria — 4)")
     mp.add_argument("--force", action="store_true", help="перезаписать уже записанные")
     mp.add_argument("--takes", type=int, help="дублей на мелодию, остаётся самый спокойный (elevenlabs — 1, lyria — 3)")
+    sx = sub.add_parser("make-sfx", help="варианты эффектов и атмосферы (ElevenLabs) → sounds/variants/; выбор на кнопку")
+    sx.add_argument("--only", help="только звук (knock) или вариант (knock/2); через запятую — несколько")
+    sx.add_argument("--force", action="store_true", help="перезаписать уже записанные варианты")
+    sx.add_argument("--choose", action="append", default=[], metavar="ID=N",
+                    help="поставить вариант на кнопку: knock=2 (можно несколько раз)")
+    sx.add_argument("--prompts", default="config/sfx_prompts.yaml", help="файл запросов")
     cs = sub.add_parser("collect-scenecuts",
                         help="собрать примеры «монтажа» с записей (плейлист/ссылка/файл) для обучения детектора")
     cs.add_argument("sources", nargs="+", help="ссылка на плейлист или видео YouTube, или файлы записей")
@@ -186,6 +198,9 @@ def main(argv: list[str] | None = None) -> int:
             transcript=Path(args.transcript).expanduser() if args.transcript else None,
             scene_cut_mode=args.scene_cut, scene_cut_kind=args.scene_cut_detector, clean_feed=args.clean_feed, video=not args.no_video,
             max_seconds=args.max_seconds,
+            cuts=[float(x) for x in Path(args.cuts).read_text(encoding="utf-8").split()] if args.cuts else None,
+            content_only=args.content_only,
+            start_seconds=args.start_seconds,
         )
         if not opts.media.exists():
             raise FileNotFoundError(f"нет файла {opts.media}")
@@ -245,6 +260,30 @@ def main(argv: list[str] | None = None) -> int:
               f"ошибок: {len(rep.errors)}" + (" — запустите ещё раз, допишутся только недостающие" if rep.errors else ""))
         return 1 if rep.errors else 0
 
+    if args.cmd == "make-sfx":
+        from . import sfx_make
+
+        if args.choose:
+            for c in args.choose:
+                try:
+                    print(f"{c} → sounds/{sfx_make.choose(registry, registry.sounds_dir, c)}")
+                except (FileNotFoundError, RuntimeError) as e:
+                    print(f"Ошибка: {e}")
+                    return 1
+            return 0
+        try:
+            todo = sfx_make.select(sfx_make.load_prompts(Path(args.prompts)), args.only)
+        except KeyError as e:
+            print(f"Ошибка: {e}")
+            return 1
+        rep = sfx_make.make_sfx(registry.sounds_dir, todo, key=os.environ.get("ELEVENLABS_API_KEY", ""),
+                                force=args.force)
+        for f, e in rep.errors:
+            print(f"  ошибка {f}: {e}")
+        print(f"Записано: {len(rep.made)}, уже было: {len(rep.skipped)} (перезаписать: --force), "
+              f"ошибок: {len(rep.errors)}")
+        return 1 if rep.errors else 0
+
     if args.cmd == "check":
         profile = load_input_profile(resolve_input_profile(cfg, args.input))
         print(profile.describe())
@@ -259,12 +298,19 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     from .app import App
+    from .launch import load_launch, merge, restart_argv
     from .panel.server import run_panel
 
-    app = App(args.config, null_audio=args.null_audio, no_input=args.no_input, input_profile=args.input,
-              overrides={"asr": args.asr, "asr_model": args.asr_model, "brain": args.brain, "camera": args.camera,
-                                         "music": args.music, "output": args.output,
-                                         "zoom": args.zoom, "center": args.center})
+    # устройства и режимы — с пульта (config/launch.json); флаги командной строки главнее
+    eff = merge(load_launch(cfg), {"input": args.input, "camera": args.camera, "output": args.output,
+                                   "asr": args.asr, "asr_model": args.asr_model, "brain": args.brain,
+                                   "music": args.music})
+    app = App(args.config, null_audio=args.null_audio, no_input=args.no_input, input_profile=eff["input"],
+              overrides={"asr": eff["asr"], "asr_model": eff["asr_model"], "brain": eff["brain"],
+                         "camera": eff["camera"], "music": eff["music"], "output": eff["output"],
+                         "zoom": args.zoom, "center": args.center})
+    app.launch = {k: v for k, v in eff.items() if v}
+    app.restart_command = restart_argv(args.config, null_audio=args.null_audio, no_input=args.no_input)
     host = cfg.get("panel", "host", "127.0.0.1")
     port = int(cfg.get("panel", "port", 8765))
     url = f"http://{host}:{port}"

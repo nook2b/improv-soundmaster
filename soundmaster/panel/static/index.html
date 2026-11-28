@@ -46,6 +46,7 @@
   .danger { background: #3a1416; border-color: var(--danger); }
   .help { font-size: 12px; color: var(--muted); }
   #modeBtn { font-size: 17px; font-weight: 600; }
+  #fxAuto.off { border-color: var(--warn); color: var(--warn); }
   #modeBtn.auto { background: #133a26; border-color: var(--ok); }
   #modeBtn.manual { background: #4a3608; border-color: var(--warn); }
   #modeBtn .sub { color: var(--text); opacity: .8; font-weight: 400; }
@@ -62,6 +63,9 @@
   .view { display: grid; grid-template-columns: 1fr 1fr 1fr auto; gap: 8px; align-items: center; font-size: 12px; color: var(--muted); }
   .view label { display: grid; gap: 2px; }
   .stagehead { display: flex; align-items: center; gap: 8px; margin-top: 10px; }
+  .launch { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 10px; margin-top: 10px; }
+  .launch label { display: grid; gap: 4px; font-size: 13px; color: var(--muted); }
+  .launch select { width: 100%; }
   .view input[type=range] { width: 100%; }
   @media (max-width: 700px) { .view { grid-template-columns: 1fr 1fr; } }
   /* Подсказки */
@@ -130,6 +134,7 @@
       <h2>Камера · «монтаж»<span class="grow"></span>
         <select id="cutMode" title="Как камера меняет сцену"><option value="AUTO">сам меняет сцену</option><option value="SUGGEST">только подсказывает</option><option value="OFF">выключен</option></select></h2>
       <img id="cam" alt="кадр камеры">
+      <div id="camErr" class="help" style="display:none;color:#ff8a80;font-weight:600"></div>
       <div id="camNote" class="help">Рамки — люди: зелёная — на сцене, серая — за кулисами, синяя — зритель; жёлтая — чей проход оценивается.</div>
       <div class="view">
         <label>Приближение <input type="range" id="vZoom" min="1" max="2.5" step="0.05"><span id="vZoomV">1.0×</span></label>
@@ -142,7 +147,7 @@
         <div class="stagehead"><b>Граница сцены</b><span class="grow"></span>
           <select id="castMode" title="Смена сцены по составу актёров"><option value="AUTO">состав меняет сцену</option><option value="SUGGEST">только подсказывает</option><option value="OFF">выключен</option></select></div>
         <div id="castNote" class="help"></div>
-        <div class="view">
+        <div class="view" id="boundsSliders">
           <label>Левые кулисы, вверху <input type="range" id="bLt" min="0" max="0.6" step="0.005"></label>
           <label>Левые кулисы, внизу <input type="range" id="bLb" min="0" max="0.6" step="0.005"></label>
           <label>Правые кулисы, вверху <input type="range" id="bRt" min="0.4" max="1" step="0.005"></label>
@@ -151,6 +156,9 @@
           <label>Край сцены, справа <input type="range" id="bFr" min="0.4" max="1" step="0.005"></label>
           <button id="bReset" class="small">Весь кадр</button>
         </div>
+        <div class="stagehead"><button id="floorBtn" class="small">Отметить пол сцены (4 клика по кадру)</button>
+          <button id="floorClear" class="small" hidden>Убрать пол</button><span class="grow"></span></div>
+        <div id="floorNote" class="help">Лучше всего — пол сцены: программа поймёт перспективу. Кликните по кадру 4 угла пола: передний левый, передний правый, задний правый, задний левый. Тогда сбоку от пола (вдоль стен) — кулисы, ближе переднего края — зрители, а ползунки линий не нужны.</div>
         <div class="help">Оранжевые линии — кулисы: кто за ними, тот не на сцене (серая рамка). Голубая — передний край сцены: ступни ниже — зритель (синяя); край в самом низу — не задан. Зелёная рамка — на сцене. Настройка запоминается; на новой площадке — выставить заново.</div>
       </div>
     </section>
@@ -178,7 +186,7 @@
     </section>
 
     <section class="card">
-      <h2>Эффекты</h2>
+      <h2>Эффекты<span class="grow"></span><button id="fxAuto" class="small" title="Выкл: AI, слова-подводки и жесты не запускают и не подсказывают эффекты; кнопки работают">Эффекты AI: —</button></h2>
       <div class="grid" id="effects"></div>
     </section>
 
@@ -187,6 +195,27 @@
       <div class="grid" id="ambience"></div>
     </section>
   </div>
+
+  <!-- Запуск и устройства: выбор вместо флагов командной строки -->
+  <details id="launchBox">
+    <summary>Запуск и устройства: камера, микрофон, вывод звука, распознавание, «мозг», музыка</summary>
+    <div class="launch">
+      <label>Камера <select id="lCamera"></select></label>
+      <label>Микрофон (вход звука) <select id="lInput"></select></label>
+      <label>Куда выводить звук <select id="lOutput"></select></label>
+      <label>Распознавание речи <select id="lAsr"></select></label>
+      <label>«Мозг» <select id="lBrain"></select></label>
+      <label>Музыка <select id="lMusic"></select></label>
+    </div>
+    <div class="row" style="margin-top:10px">
+      <button id="lApply">Сохранить и перезапустить</button>
+      <button id="lRefresh" class="small">Обновить списки</button>
+      <span id="lNote" class="help"></span>
+    </div>
+    <p class="help" id="lFound"></p>
+    <p class="help">Выбор запоминается: в следующий раз программа запустится с ним сама, команды набирать не нужно
+      (двойной клик по «Звукарь.command» в папке проекта). При перезапуске запись этого запуска закрывается, начинается новая; пульт переподключится сам через несколько секунд.</p>
+  </details>
 
   <!-- Служебное -->
   <details id="service">
@@ -273,6 +302,8 @@ function render(s) {
   const age = Math.max(0, Math.floor(s.scene_age || 0));
   $("scene").textContent = `Сцена ${s.scene_id} · ${Math.floor(age / 60)}:${String(age % 60).padStart(2, "0")}` + (s.scene_hint ? ` · ${s.scene_hint}` : "");
   $("modeBtn").className = auto ? "auto" : "manual";
+  $("fxAuto").textContent = s.effects_auto ? "Эффекты AI: вкл" : "Эффекты AI: выкл";
+  $("fxAuto").classList.toggle("off", !s.effects_auto);
   $("undoCut").disabled = !s.can_undo_cut;
   $("modeTitle").textContent = auto ? "Автопилот" : "Ручное управление";
   $("modeSub").textContent = auto ? "AI ведёт музыку и сцены · нажмите — взять управление" : "AI только подсказывает · нажмите — вернуть автопилот";
@@ -364,6 +395,8 @@ function render(s) {
   $("camPill").textContent = !L.camera ? "Камера выкл" : L.camera_error ? "Камера: сбой" : (L.scene_cut_detector === "pixel" ? "Камера · пиксели" : "Камера");
   $("camPill").className = "pill " + (!L.camera ? "" : L.camera_error || L.scene_cut_error ? "bad" : "ok");
   $("camPill").title = L.camera_error || L.scene_cut_error || "";
+  $("camErr").textContent = L.camera_error || "";
+  $("camErr").style.display = L.camera_error ? "" : "none";
   const V = L.camera_view;
   if (V && !viewDragging) { $("vZoom").value = V.zoom; $("vX").value = V.center[0]; $("vY").value = V.center[1]; $("vZoomV").textContent = Number(V.zoom).toFixed(2) + "×"; }
   if (L.camera) {
@@ -394,6 +427,7 @@ function render(s) {
   if (document.activeElement !== $("castMode") && s.scene_cast_mode) $("castMode").value = s.scene_cast_mode;
   const SB = L.stage_bounds, SC = L.scene_cast;
   $("stageBox").style.display = L.camera && SC ? "" : "none";
+  if (SB) { $("floorClear").hidden = !SB.floor; $("boundsSliders").hidden = !!SB.floor; }
   if (SB && !boundsDragging) {
     $("bLt").value = SB.left[0]; $("bLb").value = SB.left[1]; $("bRt").value = SB.right[0]; $("bRb").value = SB.right[1];
     $("bFl").value = SB.front ? SB.front[0] : 1; $("bFr").value = SB.front ? SB.front[1] : 1;
@@ -405,6 +439,7 @@ function render(s) {
     const what = !c ? "" : c.kind === "cut" ? (c.reason === "blackout" ? "после затемнения → новая сцена" : why[c.reason] || "новая сцена")
       : c.kind === "light" ? "свет вернулся" : (why[c.reason] || why[c.kind] || c.kind);
     $("castNote").textContent = `На сцене: ${SC.on_stage} · в составе: ${SC.cast}` + (SC.dark ? " · темно" : "")
+      + (SC.reid && SC.reid !== "работает" ? ` · узнавание: ${SC.reid}` : "")
       + (c && ago < 120 ? ` · ${what}, ${ago} с назад` : "");
     $("castNote").className = c && ago < 30 ? (c.kind === "cut" ? "cut" : c.kind === "dip" ? "dip" : "help") : "help";
   }
@@ -445,6 +480,42 @@ for (const id of ["vZoom", "vX", "vY"]) {
   $(id).addEventListener("change", () => { sendView(); setTimeout(() => { viewDragging = false; }, 400); });
 }
 $("vReset").onclick = () => { $("vZoom").value = 1; $("vX").value = 0.5; $("vY").value = 0.5; sendView(); };
+// запуск и устройства: списки — с компьютера, выбор — в config/launch.json, применяется перезапуском
+let launchInfo = null;
+function fillSelect(id, items, value) {
+  const el = $(id); el.innerHTML = "";
+  for (const [v, text, ok, why] of items) { const o = document.createElement("option"); o.value = v; o.textContent = text + (ok === false ? " — " + (why || "недоступно") : ""); el.appendChild(o); }
+  if (value != null && [...el.options].some(o => o.value === value)) el.value = value;
+  else if (value) { const o = document.createElement("option"); o.value = value; o.textContent = value + " (сейчас; не найдено)"; el.appendChild(o); el.value = value; }
+}
+async function loadLaunch() {
+  $("lNote").textContent = "Ищу камеры и звук…";
+  try { launchInfo = await (await fetch("/api/launch")).json(); } catch (e) { $("lNote").textContent = "Не получилось: программа не отвечает"; return; }
+  const O = launchInfo.options, C = { ...launchInfo.saved, ...launchInfo.current };
+  fillSelect("lCamera", [["off", "выключена"], ...O.cameras.map(n => [n, n])], (C.camera || "off").replace(/\s*\[uid:[^\]]*\]\s*$/, ""));
+  fillSelect("lInput", O.inputs.map(p => [p.id, `${p.id} — ${p.name}`]), C.input || "");
+  fillSelect("lOutput", [["", "системный выход по умолчанию"], ...O.outputs.map(n => [n, n])], C.output || "");
+  fillSelect("lAsr", O.asr.map(a => [a.id, a.name, a.ok, a.why]), C.asr || "");
+  fillSelect("lBrain", O.brain.map(a => [a.id, a.name, a.ok, a.why]), C.brain || "");
+  fillSelect("lMusic", O.music.map(a => [a.id, a.name, a.ok, a.why]), C.music || "");
+  $("lFound").textContent = O.input_devices.length ? "Найдены входы звука: " + O.input_devices.join(", ") : "Входы звука не найдены.";
+  $("lNote").textContent = launchInfo.can_restart ? "" : "Перезапуск с пульта недоступен: выбор сохранится до следующего запуска.";
+}
+$("launchBox").addEventListener("toggle", () => { if ($("launchBox").open && !launchInfo) loadLaunch(); });
+$("lRefresh").onclick = loadLaunch;
+$("lApply").onclick = async () => {
+  const settings = { camera: $("lCamera").value, input: $("lInput").value, output: $("lOutput").value,
+    asr: $("lAsr").value, brain: $("lBrain").value, music: $("lMusic").value };
+  $("lNote").textContent = "Сохраняю…";
+  try {
+    const r = await fetch("/api/launch", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ settings, restart: true }) });
+    const d = await r.json();
+    if (!r.ok) { $("lNote").textContent = "Не сохранилось: " + (d.error || r.status); return; }
+    $("lNote").textContent = d.restarting ? "Сохранено. Программа перезапускается — пульт переподключится сам…" : "Сохранено: применится при следующем запуске.";
+    launchInfo = null;
+  } catch (e) { $("lNote").textContent = "Не сохранилось: программа не отвечает"; }
+};
+
 // граница сцены: так же, не чаще 8 раз в секунду
 let boundsDragging = false, boundsTimer = null;
 function sendBounds() {
@@ -458,9 +529,29 @@ for (const id of ["bLt", "bLb", "bRt", "bRb", "bFl", "bFr"]) {
 }
 $("bReset").onclick = () => { for (const [id, v] of [["bLt", 0], ["bLb", 0], ["bRt", 1], ["bRb", 1], ["bFl", 1], ["bFr", 1]]) $(id).value = v; sendBounds(); };
 $("castMode").onchange = (e) => send({ cmd: "scene_cast_mode", mode: e.target.value });
+// пол сцены: 4 клика по кадру (кадр приближенный — переводим в доли всего кадра, как crop_zoom)
+const CORNERS = ["передний левый", "передний правый", "задний правый", "задний левый"];
+let floorPick = null;
+function boundsNow() { return { left: [+$("bLt").value, +$("bLb").value], right: [+$("bRt").value, +$("bRb").value], front: [+$("bFl").value, +$("bFr").value] }; }
+$("floorBtn").onclick = () => { floorPick = []; $("cam").style.cursor = "crosshair"; viewDragging = true;
+  $("floorNote").textContent = "Кликните угол 1 из 4: " + CORNERS[0] + " (Esc — отмена)"; };
+$("floorClear").onclick = () => send({ cmd: "stage_bounds", ...boundsNow(), floor: null });
+addEventListener("keydown", (e) => { if (e.key === "Escape" && floorPick) { floorPick = null; $("cam").style.cursor = ""; viewDragging = false; $("floorNote").textContent = "Отменено."; } });
+$("cam").addEventListener("click", (e) => {
+  if (!floorPick) return;
+  const r = $("cam").getBoundingClientRect(), V = (state && state.listen && state.listen.camera_view) || { zoom: 1, center: [0.5, 0.5] };
+  const s = 1 / Math.max(1, V.zoom), clamp = (a, lo, hi) => Math.min(hi, Math.max(lo, a));
+  const x0 = clamp(V.center[0] - s / 2, 0, 1 - s), y0 = clamp(V.center[1] - s / 2, 0, 1 - s);
+  floorPick.push([+(x0 + (e.clientX - r.left) / r.width * s).toFixed(4), +(y0 + (e.clientY - r.top) / r.height * s).toFixed(4)]);
+  if (floorPick.length < 4) { $("floorNote").textContent = `Кликните угол ${floorPick.length + 1} из 4: ${CORNERS[floorPick.length]} (Esc — отмена)`; return; }
+  send({ cmd: "stage_bounds", ...boundsNow(), floor: floorPick });
+  floorPick = null; $("cam").style.cursor = ""; viewDragging = false;
+  $("floorNote").textContent = "Пол сцены отмечен: на кадре — четырёхугольник, голубой край — передний. Не так — отметьте заново.";
+});
 // окно камеры: кадр раз в секунду (только когда камера включена)
 setInterval(() => { if ($("camBox").style.display !== "none" && (viewDragging || Date.now() % 1000 < 260)) $("cam").src = "/camera.png?t=" + Date.now(); }, 250);
 $("modeBtn").onclick = () => send({ cmd: "automation", enabled: !(state && state.automation) });
+$("fxAuto").onclick = () => send({ cmd: "effects_auto", enabled: !(state && state.effects_auto) });
 $("newScene").onclick = () => { send({ cmd: "new_scene", hint: $("hint").value }); $("hint").value = ""; };
 $("stopAi").onclick = () => send({ cmd: "stop_ai" });
 $("undoCut").onclick = () => { flash($("undoCut")); send({ cmd: "undo_scene_cut" }); };

@@ -51,6 +51,8 @@ def handle_command(app: App, msg: dict[str, Any]) -> dict[str, Any] | None:
         c.new_scene(msg.get("hint", ""), keep_music=bool(msg.get("keep_music", False)))
     elif cmd == "automation":
         c.set_automation(bool(msg["enabled"]))
+    elif cmd == "effects_auto":
+        c.set_effects_auto(bool(msg["enabled"]))
     elif cmd == "stop_ai":
         c.stop_ai_sound()
     elif cmd == "stop_all":
@@ -77,7 +79,7 @@ def handle_command(app: App, msg: dict[str, Any]) -> dict[str, Any] | None:
         return {"result": c.set_scene_cast_mode(str(msg["mode"]))}
     elif cmd == "stage_bounds":
         # граница сцены: линии кулис (x вверху и внизу кадра) и передний край (y слева и справа; 1 — нет)
-        return {"result": app.set_stage_bounds({k: msg.get(k) for k in ("left", "right", "front")})}
+        return {"result": app.set_stage_bounds({k: msg.get(k) for k in ("left", "right", "front", "floor")})}
     elif cmd == "mark":
         # Отметка техника «здесь было событие» — черновик эталонной дорожки для разметки.
         app.journal.write("mark", label=msg.get("label", ""), scene_id=c.state.scene_id)
@@ -100,6 +102,29 @@ def make_web_app(app: App) -> web.Application:
         if img is None:
             return web.Response(status=404, text="камера не включена или ещё нет кадров")
         return web.Response(body=img, content_type="image/png", headers={"Cache-Control": "no-store"})
+
+    async def launch_get(_req: web.Request) -> web.Response:
+        """Настройки запуска: что найдено на компьютере (камеры, звук) и что выбрано."""
+        from ..launch import load_launch, options
+
+        opts = await asyncio.to_thread(options, app.cfg)
+        return web.json_response({"options": opts, "current": app.launch, "saved": load_launch(app.cfg),
+                                  "can_restart": bool(app.restart_command)})
+
+    async def launch_post(req: web.Request) -> web.Response:
+        """Сохранить выбор с пульта и (по желанию) перезапуститься с ним."""
+        from ..launch import save_launch
+
+        body = await req.json()
+        try:
+            saved = save_launch(app.cfg, body.get("settings") or {})
+        except ValueError as e:
+            return web.json_response({"error": str(e)}, status=400)
+        app.journal.write("operator", action="launch_saved", **saved)
+        restarting = bool(body.get("restart") and app.restart_command)
+        if restarting:
+            asyncio.get_running_loop().call_later(0.5, app.restart)  # сначала ответ пульту, потом перезапуск
+        return web.json_response({"ok": True, "saved": saved, "restarting": restarting})
 
     async def ws_handler(req: web.Request) -> web.WebSocketResponse:
         ws = web.WebSocketResponse(heartbeat=5)
@@ -172,6 +197,8 @@ def make_web_app(app: App) -> web.Application:
     web_app.router.add_get("/", index)
     web_app.router.add_get("/library", library)
     web_app.router.add_get("/camera.png", camera)
+    web_app.router.add_get("/api/launch", launch_get)
+    web_app.router.add_post("/api/launch", launch_post)
     web_app.router.add_get("/ws", ws_handler)
     web_app.router.add_static("/static", STATIC)
     web_app.cleanup_ctx.append(ticker)

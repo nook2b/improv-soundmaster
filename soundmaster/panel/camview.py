@@ -51,6 +51,11 @@ def stage_lines(img: np.ndarray, bounds, view) -> None:
     """Граница сцены (она задана во всём кадре) — поверх приближенного кадра."""
     from ..media.stagecast import full_to_view
 
+    if bounds.floor is not None:  # пол сцены: четырёхугольник, передний край — голубой
+        pts = [full_to_view(x, y, view) for x, y in bounds.floor]
+        for i in range(4):
+            line(img, pts[i], pts[(i + 1) % 4], FRONT if i == 0 else LINE)
+        return
     for xs in (bounds.left, bounds.right):
         line(img, full_to_view(xs[0], 0.0, view), full_to_view(xs[1], 1.0, view), LINE)
     if bounds.front is not None:
