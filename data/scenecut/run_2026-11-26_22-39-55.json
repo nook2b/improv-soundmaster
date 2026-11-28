@@ -1,0 +1,1 @@
+{"video":"run_2026-11-26_22-39-55","title":"Запуск 2026-11-26_22-39-55","version":4,"detector":"yolo11s-pose","embedder":"vit_small_patch14_dinov2.lvd142m","audio":false,"source":"camera.mkv","seconds":275.6,"fps":10.0,"detect_fps":5.0,"size":[640,360],"made":"2026-11-28 16:23","skipped":0,"manual":[],"candidates":[]}
