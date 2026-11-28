@@ -2,7 +2,8 @@
 
     python -m soundmaster label-scenecuts
 
-Видео играет во встроенном плеере YouTube (на диск не скачивается); поверх — рамки людей из сбора,
+Видео играет во встроенном плеере YouTube (на диск не скачивается), а записи с тренировок и шоу
+(`recordings/<дата-время>/camera.mkv`) — прямо с диска, без YouTube; поверх — рамки людей из сбора,
 жёлтая — человек, на которого среагировала программа. Под плеером — таймлайн шоу с роликами-кандидатами.
 
 Ответы — в data/scenecut/labels.json: {id кандидата: "cut" | "cut_other" | "no" | "unsure"}
@@ -17,6 +18,8 @@
 from __future__ import annotations
 
 import json
+import shutil
+import subprocess
 import webbrowser
 from pathlib import Path
 
@@ -114,15 +117,50 @@ def save_manual(data_dir: Path, video: str, t: float, remove: bool = False) -> d
     return manual
 
 
-def videos(data_dir: Path) -> list[dict]:
+def videos(data_dir: Path, recordings: Path | None = None) -> list[dict]:
+    """Собранные видео. youtube — играет встроенный плеер YouTube; local — запись есть на этом компьютере
+    (recordings/…): играет с диска."""
     out = []
     for p in sorted(data_dir.glob("*.json")):
         if p.name not in SERVICE:
             d = json.loads(p.read_text(encoding="utf-8"))
             src = d.get("source", "")
-            out.append({"video": d["video"], "title": d["title"], "seconds": d.get("seconds", 0),
-                        "youtube": "youtube.com" in src or "youtu.be" in src})
+            v = {"video": d["video"], "title": d["title"], "seconds": d.get("seconds", 0),
+                 "youtube": "youtube.com" in src or "youtu.be" in src}
+            if recordings is not None and not v["youtube"]:
+                v["local"] = local_source(d["video"], src, recordings) is not None
+            out.append(v)
     return out
+
+
+def local_source(video: str, source: str, recordings: Path) -> Path | None:
+    """Где лежит запись на этом компьютере. В сборе хранится только имя файла (без путей Ивана в git):
+    запуск run — recordings/<дата-время>/camera.mkv (id run_<дата-время>), иначе — файл с тем же именем
+    где-нибудь в recordings/."""
+    if any(ch in video for ch in "/\\:") or ".." in video or not recordings.is_dir():
+        return None
+    if video.startswith("run_"):
+        p = recordings / video.removeprefix("run_") / "camera.mkv"
+        return p if p.exists() else None
+    name = Path(source).name
+    return next(iter(sorted(recordings.rglob(name))), None) if name else None
+
+
+def playable(src: Path) -> Path:
+    """Браузер на Mac не играет .mkv: рядом кладётся .mp4 — те же кадры, перепаковка без перекодирования
+    (секунды даже для часа записи; обрезанный mkv — запись оборвалась — тоже годится). Звук не нужен."""
+    if src.suffix.lower() == ".mp4":
+        return src
+    mp4 = src.with_suffix(".mp4")
+    if mp4.exists() and mp4.stat().st_mtime >= src.stat().st_mtime:
+        return mp4
+    from ..media.ffmpeg import ffmpeg_bin
+
+    tmp = src.with_suffix(".tmp.mp4")
+    subprocess.run([ffmpeg_bin(), "-v", "error", "-y", "-i", str(src), "-map", "0:v:0", "-c", "copy",
+                    "-movflags", "+faststart", str(tmp)], check=True, capture_output=True)
+    shutil.move(str(tmp), str(mp4))
+    return mp4
 
 
 def load_tracks(data_dir: Path) -> dict[str, str]:
@@ -155,8 +193,9 @@ def boxes(data_dir: Path, video: str) -> list[dict]:
              "frames": c.get("frames", [])} for c in d.get("candidates", [])]
 
 
-def make_app(data_dir: Path, clip_dir: Path, sync=None, idle: float = 60.0):
-    """sync — GitSync: отметки уходят на GitHub сами, через idle секунд после последней и при выходе."""
+def make_app(data_dir: Path, clip_dir: Path, sync=None, idle: float = 60.0, recordings: Path | None = None):
+    """sync — GitSync: отметки уходят на GitHub сами, через idle секунд после последней и при выходе.
+    recordings — папка записей (recordings/ проекта): их видео играет с диска."""
     import asyncio
     import time
 
@@ -206,7 +245,7 @@ def make_app(data_dir: Path, clip_dir: Path, sync=None, idle: float = 60.0):
     async def items(_req):
         return web.json_response({"items": load_items(data_dir),
                                   "labels": load_labels(data_dir), "manual": load_manual(data_dir),
-                                  "videos": videos(data_dir)})
+                                  "videos": videos(data_dir, recordings)})
 
     async def boxes_api(req):
         return web.json_response({"boxes": boxes(data_dir, req.query.get("video", ""))})
@@ -241,6 +280,21 @@ def make_app(data_dir: Path, clip_dir: Path, sync=None, idle: float = 60.0):
             return web.json_response({"error": str(e)}, status=400)
         return web.json_response({"ok": True, "count": len(labels)})
 
+    async def video_file(req):
+        """Запись с этого компьютера для плеера страницы (перемотка — запросами Range)."""
+        vid = req.match_info["vid"]
+        p = data_dir / f"{vid}.json"
+        if recordings is None or any(ch in vid for ch in "/\\:") or ".." in vid or not p.exists():
+            raise web.HTTPNotFound()
+        src = local_source(vid, json.loads(p.read_text(encoding="utf-8")).get("source", ""), recordings)
+        if src is None:
+            raise web.HTTPNotFound(text="записи нет на этом компьютере")
+        try:
+            path = await asyncio.to_thread(playable, src)
+        except (subprocess.CalledProcessError, OSError) as e:
+            raise web.HTTPInternalServerError(text=f"не получилось подготовить видео: {e}")
+        return web.FileResponse(path)
+
     async def clip(req):
         name = req.match_info["name"]
         path = clip_dir / name
@@ -251,11 +305,12 @@ def make_app(data_dir: Path, clip_dir: Path, sync=None, idle: float = 60.0):
     app = web.Application()
     app.cleanup_ctx.append(autosync)
     app.add_routes([web.get("/api/sync", sync_api), web.post("/api/sync", sync_api), web.get("/", index), web.get("/watch", watch), web.get("/api/items", items), web.post("/api/label", label), web.post("/api/manual", manual), web.get("/api/boxes", boxes_api), web.post("/api/track", track),
-                    web.get("/clips/{name}", clip)])
+                    web.get("/clips/{name}", clip), web.get("/video/{vid}", video_file)])
     return app
 
 
-def serve(data_dir: Path, clip_dir: Path, port: int = 8766, open_browser: bool = True, push: bool = True) -> None:
+def serve(data_dir: Path, clip_dir: Path, port: int = 8766, open_browser: bool = True, push: bool = True,
+          recordings: Path | None = None) -> None:
     from aiohttp import web
 
     from .sync import GitSync
@@ -267,7 +322,7 @@ def serve(data_dir: Path, clip_dir: Path, port: int = 8766, open_browser: bool =
         print("Отметки уходят на GitHub сами (через минуту после последней и при выходе).")
     if open_browser:
         webbrowser.open(url)
-    web.run_app(make_app(data_dir, clip_dir, sync), host="127.0.0.1", port=port, print=None)
+    web.run_app(make_app(data_dir, clip_dir, sync, recordings=recordings), host="127.0.0.1", port=port, print=None)
 
 
 PAGE = r"""<!doctype html><html lang="ru"><head><meta charset="utf-8">
@@ -286,7 +341,7 @@ kbd{font:12px ui-monospace,Menlo,monospace;border:1px solid var(--line);border-r
 .vids{display:flex;flex-wrap:wrap;gap:6px}.vids button{padding:5px 10px;font-size:13px}.vids button.on{border-color:var(--fg);font-weight:600}
 .vids .done{color:var(--cut)}
 .player{position:relative;width:100%;aspect-ratio:16/9;background:#000;border-radius:10px;overflow:hidden}
-.player>div,.player iframe{position:absolute;inset:0;width:100%;height:100%}
+.player>div,.player iframe,.player video{position:absolute;inset:0;width:100%;height:100%}.player video{object-fit:contain;background:#000}
 #ov{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
 #ov.pick{pointer-events:auto;cursor:crosshair;background:rgba(0,0,0,.18)}
 canvas.tl{width:100%;display:block;border-radius:6px;cursor:pointer;background:var(--surface);border:1px solid var(--line)}
@@ -307,7 +362,7 @@ canvas.tl{width:100%;display:block;border-radius:6px;cursor:pointer;background:v
 <div class="bar" title="Размечено роликов во всех видео"><i id="totalBar"></i></div>
 <div class="vids" id="vids" aria-label="Видео"></div>
 
-<div class="player"><div id="yt"></div><canvas id="ov"></canvas></div>
+<div class="player"><div id="yt"></div><video id="lv" playsinline preload="auto" hidden></video><canvas id="ov"></canvas></div>
 <canvas class="tl" id="tlFull" aria-label="Всё видео"></canvas>
 <canvas class="tl" id="tlZoom" aria-label="±1 минута вокруг текущего места"></canvas>
 <div class="row legend muted"><span><i style="background:var(--cut)"></i>монтаж</span><span><i style="background:var(--no)"></i>не монтаж</span>
@@ -351,7 +406,17 @@ canvas.tl{width:100%;display:block;border-radius:6px;cursor:pointer;background:v
 <script src="https://www.youtube.com/iframe_api"></script>
 <script>
 const $=id=>document.getElementById(id);
-let all=[],labels={},manual={},vids=[],video="",dur=1,player=null,ready=false,t=0,bx=[],cur=null,pick=false,loop=true;
+let all=[],labels={},manual={},vids=[],video="",dur=1,player=null,ready=false,t=0,bx=[],cur=null,pick=false,loop=true,ytp=null,ytReady=false;
+// записи с тренировок и шоу — с диска: тот же набор вызовов, что у плеера YouTube
+class LocalPlayer{constructor(el){this.el=el;this.vid=""}
+ loadVideoById(o){this.vid=o.videoId;const s=o.startSeconds||0;this.el.src="/video/"+encodeURIComponent(o.videoId);
+  this.el.onloadedmetadata=()=>{if(this.el.duration&&isFinite(this.el.duration))dur=this.el.duration;this.el.currentTime=s;this.el.playbackRate=+$("rate").value};
+  this.el.onerror=()=>say("Видео не открылось: запись должна лежать в recordings/ на этом компьютере")}
+ seekTo(s){this.el.currentTime=s}playVideo(){this.el.play().catch(()=>{})}pauseVideo(){this.el.pause()}
+ getPlayerState(){return this.el.paused?2:1}getCurrentTime(){return this.el.currentTime}getDuration(){return isFinite(this.el.duration)?this.el.duration:0}
+ setPlaybackRate(r){this.el.playbackRate=r}getPlaybackRate(){return this.el.playbackRate}getVideoData(){return{video_id:this.vid}}}
+const lp=new LocalPlayer(document.getElementById("lv"));
+const isLocal=v=>{const d=vids.find(x=>x.video===v);return !!(d&&d.local&&!d.youtube)};
 const NAMES={cut:"монтаж",cut_other:"монтаж (человека нет в рамках)",no:"не монтаж",unsure:"непонятно"};
 const css=n=>getComputedStyle(document.documentElement).getPropertyValue(n).trim();
 const fmt=s=>{s=Math.max(0,Math.floor(s));const h=Math.floor(s/3600),m=Math.floor(s%3600/60),x=String(s%60).padStart(2,"0");return h?`${h}:${String(m).padStart(2,"0")}:${x}`:`${m}:${x}`};
@@ -362,8 +427,8 @@ const say=m=>{$("msg").textContent=m};
 async function post(url,body){const r=await fetch(url,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});if(!r.ok){say("Не сохранилось — проверьте, что окно с командой label-scenecuts открыто");return null}return r.json()}
 
 // ---- данные и прогресс ----
-async function load(){const r=await fetch("/api/items");const d=await r.json();all=d.items;labels=d.labels;manual=d.manual||{};vids=(d.videos||[]).filter(v=>v.youtube);
- if(!vids.length){say("Пока нет собранных видео с YouTube — сначала запустите collect-scenecuts.");return}
+async function load(){const r=await fetch("/api/items");const d=await r.json();all=d.items;labels=d.labels;manual=d.manual||{};vids=(d.videos||[]).filter(v=>v.youtube||v.local);
+ if(!vids.length){say("Пока нет собранных видео — сначала запустите collect-scenecuts (ссылка YouTube или recordings/…/camera.mkv).");return}
  if(!video||!vids.some(v=>v.video===video)){const first=vids.find(v=>todo(v.video)>0)||vids[0];openVideo(first.video)}
  renderVids();draw()}
 const todo=v=>all.filter(x=>x.video===v&&!labels[x.id]).length;
@@ -377,14 +442,17 @@ function renderVids(){let n=0,done=0,full=0;const el=$("vids");el.innerHTML="";
 async function openVideo(v){if(v===video)return;video=v;cur=null;t=0;bx=[];const vd=vids.find(x=>x.video===v);dur=vd&&vd.seconds||1;
  try{const r=await fetch("/api/boxes?video="+encodeURIComponent(v));bx=(await r.json()).boxes||[]}catch(e){bx=[]}
  const c=cands().find(x=>!labels[x.id])||cands()[0];if(c){cur=c.id;t=c.t}renderVids();
+ const local=isLocal(v);$("lv").hidden=!local;const yf=document.getElementById("yt");if(yf)yf.style.visibility=local?"hidden":"";
+ if(local){if(ytp&&ytReady)ytp.pauseVideo();player=lp;ready=true;lp.loadVideoById({videoId:v,startSeconds:c?c.t:0});draw();return}
+ lp.pauseVideo();player=ytp;ready=ytReady;
  // плеер может быть ещё не готов: тогда нужное видео загрузит onReady
  if(player&&ready)player.loadVideoById({videoId:v,startSeconds:c?c.t:0});else makePlayer();draw()}
-function makePlayer(){if(player||!video||!(window.YT&&YT.Player))return;player=new YT.Player("yt",{videoId:video,playerVars:{rel:0,modestbranding:1,playsinline:1},
- events:{onReady:()=>{ready=true;const c=curC();
-   if(player.getVideoData().video_id!==video)player.loadVideoById({videoId:video,startSeconds:c?c.t:0});
-   else if(c)player.seekTo(c.t,true);
-   const d=player.getDuration();if(d)dur=d;player.setPlaybackRate(+$("rate").value)},
-  onStateChange:e=>{if(e.data===1){const d=player.getDuration();if(d)dur=d;if(player.getPlaybackRate()!==+$("rate").value)player.setPlaybackRate(+$("rate").value)}}}})}
+function makePlayer(){if(ytp||!video||isLocal(video)||!(window.YT&&YT.Player))return;ytp=new YT.Player("yt",{videoId:video,playerVars:{rel:0,modestbranding:1,playsinline:1},
+ events:{onReady:()=>{ytReady=true;if(isLocal(video))return;player=ytp;ready=true;const c=curC();
+   if(ytp.getVideoData().video_id!==video)ytp.loadVideoById({videoId:video,startSeconds:c?c.t:0});
+   else if(c)ytp.seekTo(c.t,true);
+   const d=ytp.getDuration();if(d)dur=d;ytp.setPlaybackRate(+$("rate").value)},
+  onStateChange:e=>{if(e.data===1&&player===ytp){const d=ytp.getDuration();if(d)dur=d;if(ytp.getPlaybackRate()!==+$("rate").value)ytp.setPlaybackRate(+$("rate").value)}}}})}
 // клик по видео отдаёт клавиатуру плееру YouTube (M — его «без звука»): возвращаем её странице
 addEventListener("blur",()=>setTimeout(()=>{const a=document.activeElement;if(a&&a.tagName==="IFRAME"){a.blur();window.focus()}},150));
 window.onYouTubeIframeAPIReady=()=>makePlayer();

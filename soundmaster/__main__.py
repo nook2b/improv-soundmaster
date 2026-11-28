@@ -116,6 +116,7 @@ def main(argv: list[str] | None = None) -> int:
     ls_.add_argument("--clips", default="recordings/scenecut_clips")
     ls_.add_argument("--port", type=int, default=8766)
     ls_.add_argument("--no-push", action="store_true", help="не отправлять отметки на GitHub самому")
+    ls_.add_argument("--recordings", default="recordings", help="папка записей run: их видео играет с диска")
     ts = sub.add_parser("train-scenecut", help="обучить модель «монтажа» на разметке (нужен scikit-learn)")
     ts.add_argument("--data", default="data/scenecut")
     ts.add_argument("--out", default="config/scenecut_model.json")
@@ -140,7 +141,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.cmd == "label-scenecuts":
         from .learn.label import serve
 
-        serve(Path(args.out), Path(args.clips), port=args.port, push=not args.no_push)
+        serve(Path(args.out), Path(args.clips), port=args.port, push=not args.no_push, recordings=Path(args.recordings))
         return 0
 
     if args.cmd == "train-scenecut":

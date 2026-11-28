@@ -424,3 +424,44 @@ def test_collect_names_run_recordings_by_folder(tmp_path, monkeypatch):
     col.collect(files, tmp_path / "data", tmp_path / "clips", progress=lambda s: None,
                 detector_factory=lambda: None, embedder_factory=lambda: None)
     assert [v for v, _ in seen] == ["run_2026-11-26_22-03-23", "run_2026-11-26_22-12-07"]
+
+
+def test_local_recording_plays_from_disk(tmp_path):
+    """Запись run (recordings/<дата-время>/camera.mkv) — на странице разметки с диска, без YouTube:
+    в сборе только имя файла, путь находится на этом компьютере; .mkv перепаковывается в .mp4 (браузер Mac)."""
+    import asyncio
+    import shutil
+    import subprocess
+
+    import pytest
+    from aiohttp.test_utils import TestClient, TestServer
+
+    from soundmaster.learn.label import PAGE, local_source, make_app, playable, videos
+
+    if not shutil.which("ffmpeg"):
+        pytest.skip("нужен ffmpeg")
+    rec = tmp_path / "recordings" / "2026-11-26_22-25-28"
+    rec.mkdir(parents=True)
+    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc=size=160x90:rate=10", "-t", "2",
+                    "-c:v", "libx264", "-pix_fmt", "yuv420p", str(rec / "camera.mkv")], check=True)
+    data = tmp_path / "data"
+    data.mkdir()
+    (data / "run_2026-11-26_22-25-28.json").write_text(json.dumps({
+        "video": "run_2026-11-26_22-25-28", "title": "Запуск", "source": "camera.mkv", "seconds": 2,
+        "candidates": []}), encoding="utf-8")
+    recs = tmp_path / "recordings"
+    assert local_source("run_2026-11-26_22-25-28", "camera.mkv", recs) == rec / "camera.mkv"
+    assert local_source("run_нет", "camera.mkv", recs) is None and local_source("../x", "", recs) is None
+    assert videos(data, recs)[0]["local"] is True and videos(data)[0].get("local") is None
+    mp4 = playable(rec / "camera.mkv")
+    assert mp4.suffix == ".mp4" and mp4.stat().st_size > 0 and playable(rec / "camera.mkv") == mp4  # второй раз — готовый
+    assert "class LocalPlayer" in PAGE and 'id="lv"' in PAGE
+
+    async def fetch():
+        async with TestClient(TestServer(make_app(data, tmp_path / "clips", recordings=recs))) as c:
+            ok = await c.get("/video/run_2026-11-26_22-25-28", headers={"Range": "bytes=0-99"})
+            body = await ok.read()
+            missing = await c.get("/video/..%2Fx")
+            return ok.status, len(body), missing.status
+    status, n, missing = asyncio.run(fetch())
+    assert status == 206 and n == 100 and missing == 404  # перемотка — запросами Range

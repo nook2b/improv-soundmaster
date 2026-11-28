@@ -331,6 +331,16 @@ py -m soundmaster collect-scenecuts "https://youtube.com/playlist?list=..." --li
 py -m soundmaster label-scenecuts        # разметка в браузере: видео с YouTube + рамки + таймлайн
 ```
 
+**Записи своих тренировок и шоу** (`recordings/<дата-время>/camera.mkv`) — без YouTube: сбор прямо из файла,
+страница разметки играет запись с диска (рядом сама появится `camera.mp4` — та же запись в формате, который
+понимает браузер, без перекодирования). Нажатия «Новая сцена» (N) на шоу можно перенести в
+`data/scenecut/manual.json` как пропущенные монтажи — на странице они уже будут отмечены:
+
+```bash
+python -m soundmaster collect-scenecuts recordings/2026-11-26*/camera.mkv
+python -m soundmaster label-scenecuts
+```
+
 **Пересбор для новых признаков** (поза, звук, описание кадра — версия 4): только видео, где уже есть
 разметка, размечать заново не нужно — отметки переносятся сами:
 
