@@ -151,11 +151,17 @@ def read_video_frames(path: str | Path, fps: float = 5.0, width: int = 320) -> I
         proc.wait()
 
 
+def camera_name(camera: str) -> str:
+    """Имя камеры без хвоста « [uid:…]»: новые ffmpeg на Mac показывают его в списке, но по такому имени
+    камеру не открывают."""
+    return re.sub(r"\s*\[uid:[^\]]*\]\s*$", "", camera.strip())
+
+
 def camera_input_args(camera: str, capture_size: str, capture_fps: int) -> list[str]:
     """Аргументы ffmpeg для живой камеры: macOS — avfoundation, Windows — DirectShow, Linux — v4l2."""
     if sys.platform == "darwin":
         return ["-f", "avfoundation", "-framerate", str(capture_fps), "-video_size", capture_size,
-                "-i", f"{camera}:none"]
+                "-i", f"{camera_name(camera)}:none"]
     if sys.platform == "win32":
         return ["-f", "dshow", "-framerate", str(capture_fps), "-video_size", capture_size,
                 "-i", f"video={camera}"]

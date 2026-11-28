@@ -64,13 +64,19 @@ def merge(saved: dict[str, Any], cli: dict[str, Any]) -> dict[str, Any]:
 
 
 # ---- что есть на этом компьютере -------------------------------------------------------------
+def camera_name(name: str) -> str:
+    from .media.ffmpeg import camera_name as clean
+
+    return clean(name)
+
+
 def parse_cameras(text: str) -> list[str]:
     """Имена камер из вывода ffmpeg (macOS avfoundation, Windows DirectShow); экраны — не камеры."""
     names: list[str] = []
     if "AVFoundation" in text:
         part = text.split("AVFoundation audio devices")[0]
         for m in re.finditer(r"\]\s*\[(\d+)\]\s*(.+)", part):
-            name = m.group(2).strip()
+            name = camera_name(m.group(2))
             if not name.lower().startswith("capture screen"):
                 names.append(name)
     else:

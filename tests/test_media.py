@@ -374,3 +374,21 @@ def test_camera_restarts_with_supported_mode(monkeypatch):
     assert len(calls) == 2 and "30.000030" in calls[1] and len(got) == 2
     assert cam.capture_fps == "30.000030"
     cam.stop()
+
+
+def test_camera_name_without_uid_tail(monkeypatch):
+    """Новые ffmpeg на Mac: «FaceTime HD Camera [uid:…]» в списке, открыть можно только «FaceTime HD Camera»."""
+    from soundmaster import launch
+    from soundmaster.media import ffmpeg as ff
+
+    name = "FaceTime HD Camera [uid:3F45E80A-0176-46F7-B185-BB9E2C0E82E3]"
+    assert ff.camera_name(name) == "FaceTime HD Camera"
+    assert ff.camera_name("Logitech BRIO") == "Logitech BRIO"
+    monkeypatch.setattr(ff.sys, "platform", "darwin")
+    assert ff.camera_input_args(name, "1280x720", 30)[-1] == "FaceTime HD Camera:none"
+    text = ("[AVFoundation indev @ 0x1] AVFoundation video devices:\n"
+            f"[AVFoundation indev @ 0x1] [0] {name}\n"
+            "[AVFoundation indev @ 0x1] [1] Logitech BRIO [uid:0x1100046d085e]\n"
+            "[AVFoundation indev @ 0x1] [2] Capture screen 0\n"
+            "[AVFoundation indev @ 0x1] AVFoundation audio devices:\n")
+    assert launch.parse_cameras(text) == ["FaceTime HD Camera", "Logitech BRIO"]
