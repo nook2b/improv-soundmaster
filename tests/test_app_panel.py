@@ -44,6 +44,9 @@ def test_panel_commands_end_to_end(tmp_path):
         assert set(st["music"]["active"]) == {"music"}
         assert st["music"]["active"]["music"]["state"] == "style:" + app.controller.music_neutral.id
         json.dumps(st)  # состояние сериализуется для пульта
+        # пульт: лента сцен и индикаторы выхода по шинам
+        assert [x["end"] for x in st["scenes"]] == ["manual"] and st["scene_start"] == "manual"
+        assert {"music", "sfx", "ambience", "sting", "master"} <= set(st["output"]["peaks"])
         lib = app.describe_library()
         assert all(e["available"] for e in lib["effects"])
     finally:

@@ -119,3 +119,19 @@ def test_stream_buffer_bridges_a_gap_with_recent_music_then_crossfades_back():
     assert back[0, 0] < 0.9 and np.allclose(back[200:], 0.9)  # плавный уход с петли за 0,1 с
     b.read(10 * sr)  # долгий обрыв: мостик не дольше bridge_max — дальше пусто, режиссёр уйдёт на резерв
     assert b.underruns > 0
+
+
+def test_mixer_peaks_per_bus_for_panel_meters():
+    """Индикаторы пульта: пик каждой шины и выхода копится между чтениями, чтение сбрасывает."""
+    m = Mixer(sample_rate=SR, ceiling_db=-1.0)
+    m.play("a", tone(amp=0.5), "sfx", "manual")
+    m.render(256)
+    m.render(256)
+    p = m.take_peaks()
+    assert -7.5 < p["sfx"] < -5.5  # 0,5 ≈ −6 дБFS
+    assert p["music"] <= -89 and p["master"] >= p["sfx"] - 0.1
+    assert m.take_peaks()["sfx"] <= -89  # после чтения — заново
+    m.play("b", tone(amp=0.9), "sting", "manual")
+    m.play("c", tone(amp=0.9), "sfx", "manual")
+    m.render(256)
+    assert m.take_peaks()["master"] <= -0.99  # выход — после лимитера

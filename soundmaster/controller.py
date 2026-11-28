@@ -139,6 +139,10 @@ class Controller:
         self.new_scene_listeners: list = []  # вызываются с (scene_id, source) — например, сброс контекста AI
         self._ids = itertools.count(1)
         self.state.t_scene_start = clock.now()
+        self.t_show_start = clock.now()
+        # Лента сцен для пульта: закрытые сцены (как началась, как кончилась, что играло) и открытая.
+        self.scenes: deque[dict] = deque(maxlen=40)
+        self._scene_open: dict = {"start": "start", "t_start": clock.now(), "false_cut": False}
         self._before_cut: dict | None = None  # что звучало до смены сцены по камере — для «Зря сменила»
 
     # ---- вспомогательное ---------------------------------------------------------------
@@ -293,6 +297,12 @@ class Controller:
                                 "music_t_set": self.music_t_set, "music_picks": self.music_picks}
         else:
             self._before_cut = None
+        now = self.clock.now()
+        m = self.music.active.get("music")
+        self.scenes.append({"id": self.state.scene_id, **self._scene_open, "t_end": now, "end": source,
+                            "music": m.state.label if m else None, "music_state": m.state.id if m else None,
+                            "owner": m.owner if m else None})
+        self._scene_open = {"start": source, "t_start": now, "false_cut": False}
         self.state.scene_id += 1
         self.state.scene_hint = hint
         self.state.t_scene_start = self.clock.now()
@@ -328,6 +338,10 @@ class Controller:
         if not b or now - b["t"] > self.UNDO_CUT_WINDOW:
             return self._log(Decision("blocked", "new_scene", "nothing_to_undo"), "manual", "undo_scene_cut")
         self._before_cut = None
+        if self.scenes and self.scenes[-1]["id"] == b["scene_id"]:
+            # монтажа не было: прежняя сцена продолжается — на ленте это одна сцена с отметкой «зря»
+            prev = self.scenes.pop()
+            self._scene_open = {"start": prev["start"], "t_start": prev["t_start"], "false_cut": True}
         self.journal.write("operator", action="false_cut", scene_id=self.state.scene_id, cut_t=round(b["t"], 3),
                            cut_source=b["source"], seconds_after=round(now - b["t"], 1))
         self.music.release_dip()
@@ -896,6 +910,8 @@ class Controller:
             "scene_hint": self.state.scene_hint,
             "scene_age": round(now - self.state.t_scene_start, 1),
             "can_undo_cut": self._before_cut is not None and now - self._before_cut["t"] <= self.UNDO_CUT_WINDOW,
+            "undo_cut_left": round(max(0.0, self._before_cut["t"] + self.UNDO_CUT_WINDOW - now), 0)
+            if self._before_cut is not None else 0,
             "automation": self.state.automation_enabled,
             "effects_auto": self.state.effects_auto,
             "clean_actor_feed": self.clean_actor_feed,
@@ -910,7 +926,25 @@ class Controller:
             "playing": [{"effect": e, "owner": o} for e, o in playing],
             "music": self.music.status(),
             "modes": {e.id: e.mode for e in self.registry.effects.values()},
+            "show_age": round(now - self.t_show_start, 1),
+            "scene_start": self._scene_open["start"],
+            "scene_false_cut": self._scene_open["false_cut"],
+            "music_hold": self.music_hold_left(),
+            "music_age": None if self.music_t_set is None else round(now - self.music_t_set, 1),
+            "scenes": [{"id": x["id"], "start": x["start"], "end": x["end"], "false_cut": x["false_cut"],
+                        "t_start": round(x["t_start"] - self.t_show_start, 1),
+                        "t_end": round(x["t_end"] - self.t_show_start, 1),
+                        "music": x["music"], "music_state": x["music_state"], "owner": x["owner"]}
+                       for x in self.scenes],
+            "scene_t_start": round(self._scene_open["t_start"] - self.t_show_start, 1),
         }
+
+    def music_hold_left(self) -> float | None:
+        """Через сколько секунд AI сможет сменить музыку сцены (0 — уже может; None — ещё не выбирал)."""
+        if self.music_t_set is None:
+            return None
+        hold = self.music_first_hold if self.music_picks <= 1 else self.music_min_hold
+        return round(max(0.0, self.music_t_set + hold - self.clock.now()), 1)
 
 
 def _scene_cut_mode(mode: str) -> str:

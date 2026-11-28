@@ -435,7 +435,7 @@ class App:
             self.journal.write("output_error", count=errors, error=last)
         s["output"] = {"xruns": self.output.xruns, "limited_blocks": self.mixer.limited_blocks,
                        "latency_ms": round(1000 * float(getattr(self.output, "output_latency", 0.0)), 1),
-                       "render_errors": errors}
+                       "render_errors": errors, "peaks": self.mixer.take_peaks()}
         s["recording"] = str(self.run_dir) if self.recorder else None
         s["listen"] = {
             "enabled": self.listener is not None,

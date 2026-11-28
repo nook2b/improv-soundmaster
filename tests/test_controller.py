@@ -649,3 +649,29 @@ def test_effects_off_switch_blocks_ai_and_keeps_buttons(system, clock):
     assert c.manual_play("doorbell").result == "played"
     c.set_effects_auto(True)
     assert arm_ai(c).blocked_by is None
+
+
+def test_scene_strip_history_for_panel(system, clock):
+    """Лента сцен на пульте: как сцена началась и кончилась, что играло; «Зря сменила» склеивает сцену."""
+    c = neutral_auto(system)
+    style(c, NOIR, clock)
+    snap = c.snapshot()
+    assert snap["scenes"] == [] and snap["scene_start"] == "start"
+    assert snap["music_hold"] is not None and snap["music_age"] == 0
+    clock.advance(c.scene_cut_cooldown + 1)
+    c.scene_cut("people:cut", 0.8)
+    snap = c.snapshot()
+    (first,) = snap["scenes"]
+    assert first["start"] == "start" and first["end"] == "people:cut"
+    assert first["music_state"] == f"style:{NOIR.id}" and first["owner"] == "ai"
+    assert first["t_end"] == c.scene_cut_cooldown + 1 and snap["scene_start"] == "people:cut"
+    clock.advance(5)
+    assert c.snapshot()["undo_cut_left"] == c.UNDO_CUT_WINDOW - 5
+    c.undo_scene_cut()  # монтажа не было — на ленте снова одна сцена, с отметкой
+    snap = c.snapshot()
+    assert snap["scenes"] == [] and snap["scene_false_cut"] and snap["scene_start"] == "start"
+    assert snap["scene_t_start"] == 0
+    clock.advance(20)
+    c.new_scene(source="manual")
+    assert [x["end"] for x in c.snapshot()["scenes"]] == ["manual"]
+    assert c.snapshot()["scenes"][0]["false_cut"]
