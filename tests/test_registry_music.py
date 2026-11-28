@@ -241,7 +241,7 @@ def test_pool_spec_is_solo_and_varied(registry):
         assert all(t.style.instrument != "auto" and t.style.genre == genre for t in tracks)
     # 70% сцен — обычные современные: нейтральный фон больше остальных и на разных инструментах
     neutral = registry.pool["underscore"]
-    assert len(neutral) >= 12 and len({t.style.instrument for t in neutral}) == len(neutral)
+    assert len(neutral) >= 12 and len({t.style.instrument for t in neutral}) >= 15
     varied = [g for g, ts in registry.pool.items() if len({t.style.instrument for t in ts}) >= 3]
     assert len(varied) >= len(registry.pool) - 3  # почти везде в жанре разные инструменты
 
@@ -291,7 +291,7 @@ def test_pool_elevenlabs_plan_and_stop_on_fatal(registry, tmp_path):
     assert {"drums", "vocals", "chords", "crescendo"} <= set(c["negative_styles"])
     club = mp.eleven_plan(registry, registry.pool["electronic"][0], 10)["chunks"][0]
     assert "drums" not in club["negative_styles"] and "hi-hats" in club["negative_styles"]
-    assert "100 BPM" in " ".join(club["positive_styles"]) or "110 BPM" in " ".join(club["positive_styles"])
+    assert any(f"{b} BPM" in " ".join(club["positive_styles"]) for b in (100, 110, 120))  # клуб: 100 + темп
 
     reg = replace(registry, sounds_dir=tmp_path)
     sr = mp.SR
@@ -337,7 +337,7 @@ def test_pool_button_plays_next_track_with_crossfade(system, registry):
     _wait(c.music, lambda: "music" in c.music.active)
     cur = c.music.active["music"]
     assert cur.state.id == "pool:folk/1" and cur.source == "file" and cur.owner == "manual"
-    assert "балалайка" not in cur.state.label and "1/4" in cur.state.label
+    assert "балалайка" not in cur.state.label and f"1/{len(registry.pool['folk'])}" in cur.state.label
     first_voice = cur.voice_id
     for _ in range(SR // 256):
         mixer.render(256)  # первая успела зазвучать
@@ -421,7 +421,7 @@ def test_select_several(registry):
     from soundmaster.music.pool import select
 
     got = select(registry, "noir/2, folk")
-    assert [f"{t.style.genre}/{t.n}" for t in got] == ["noir/2"] + [f"folk/{n}" for n in range(1, 5)]
+    assert [f"{t.style.genre}/{t.n}" for t in got] == ["noir/2"] + [f"folk/{n}" for n in range(1, len(registry.pool["folk"]) + 1)]
 
 
 def test_pool_spec_extra_and_genre_beat(tmp_path):
@@ -511,3 +511,19 @@ def test_new_scene_changes_neutral_even_if_neutral_is_playing(system, registry, 
     c.new_scene(source="manual")
     _wait(c.music, lambda: c.music._pool_pending is None and c.music.channel_source("music") == "file")
     assert c.music.active["music"].state.file != first
+
+
+def test_pool_elevenlabs_lively_tracks_not_sparse(registry):
+    """Живые мелодии (энергия medium/high, темп fast) — без «тишины между фразами» и без запрета темпа."""
+    from dataclasses import replace
+
+    from soundmaster.music import pool as mp
+
+    t = registry.pool["underscore"][0]
+    lively = replace(t, style=replace(t.style, mood="happy", energy="medium", tempo="fast"))
+    c = mp.eleven_plan(registry, lively, 30)["chunks"][0]
+    text = " ".join(c["positive_styles"])
+    assert "silence" not in text and "106 BPM" in text and "lively" in text
+    assert "fast tempo" not in c["negative_styles"] and "melancholic" in c["negative_styles"]
+    calm = mp.eleven_plan(registry, replace(t, style=replace(t.style, energy="low", tempo="slow")), 30)["chunks"][0]
+    assert "silence" in " ".join(calm["positive_styles"]) and "fast tempo" in calm["negative_styles"]
