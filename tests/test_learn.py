@@ -465,3 +465,11 @@ def test_local_recording_plays_from_disk(tmp_path):
             return ok.status, len(body), missing.status
     status, n, missing = asyncio.run(fetch())
     assert status == 206 and n == 100 and missing == 404  # перемотка — запросами Range
+
+
+def test_kinds_file_is_service_not_video(tmp_path):
+    """kinds.json (вид монтажа по моменту: тег-аут, проход…) — служебный файл, а не собранное видео."""
+    from soundmaster.learn.label import KINDS, load_items, videos
+
+    (tmp_path / "kinds.json").write_text(json.dumps({"run_x": {"16.7": "tag_out"}}), encoding="utf-8")
+    assert videos(tmp_path) == [] and load_items(tmp_path) == [] and "tag_out" in KINDS
