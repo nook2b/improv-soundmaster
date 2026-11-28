@@ -67,7 +67,7 @@
   .k.loud { outline: 2px solid var(--red); outline-offset: -2px; }
   .k.off, .k:disabled { background: #6c7178; border-color: #5a5f66; color: #2a2d31; opacity: .55; cursor: default; box-shadow: none; filter: none; transform: none; }
   .k.dark { background: #3b4149; border-color: #4e565f; color: var(--text); }
-  .k.big { min-height: 54px; font-size: 13.5px; flex-direction: column; gap: 1px; }
+  .k.big { min-height: 64px; font-size: 15px; flex-direction: column; gap: 1px; }
   .k.sm { min-height: 30px; font-size: 11px; padding: 3px 18px 3px 8px; }
   .k .sub2 { display: block; font: 600 10px var(--mono); text-transform: none; letter-spacing: 0; margin-top: 2px; }
   .lbl { font: 500 11px/1.25 var(--sans); color: var(--lcdtext); text-align: center; padding: 3px 3px; background: #1a2340;
@@ -78,7 +78,7 @@
 
   /* ---- вкладка «Шоу» ---- */
   .page { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 10px; }
-  .monitors { flex: 1; min-height: 210px; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.12fr) 200px; gap: 10px; }
+  .monitors { flex: none; height: clamp(180px, 25vh, 228px); display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.12fr) 200px; gap: 10px; }
   .mon { position: relative; background: #0f1114; border: 2px solid var(--line2); border-radius: 6px; padding: 12px 14px;
     display: flex; flex-direction: column; gap: 7px; min-width: 0; min-height: 0; overflow: hidden; }
   .mon.program { border-color: var(--red); }
@@ -92,13 +92,14 @@
   .preview .tally { color: #5ee88f; }
   .badge { font: 700 10px var(--sans); padding: 3px 7px; border-radius: 3px; letter-spacing: .06em; white-space: nowrap; }
   .badge.ai { background: #173b25; color: #7ff0a6; } .badge.op { background: #4a3608; color: var(--amb2); } .badge.no { background: #2a2f36; color: var(--muted); }
-  #progTitle { font: 800 clamp(28px, 3.4vw, 46px)/1.02 var(--sans); color: #fff; margin-top: 2px; overflow-wrap: anywhere; }
-  #progSub { font: 500 15px var(--sans); color: #c5ccd4; }
+  #progTitle { font: 800 clamp(24px, 2.4vw, 34px)/1.05 var(--sans); color: #fff; margin-top: 2px; overflow-wrap: anywhere; }
+  #progSub { font: 500 14px var(--sans); color: #c5ccd4; }
   #progMeta { display: flex; gap: 4px 10px; flex-wrap: wrap; font: 500 11.5px var(--mono); color: var(--muted); }
   #progMeta .w { color: var(--amb2); }
   .progfoot { margin-top: auto; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; font-size: 12px; color: var(--muted); }
   .progfoot b { color: #c5ccd4; font-weight: 600; }
   .progfoot .grow { flex: 1; }
+  .progfoot .btns { display: flex; gap: 6px; margin-left: auto; }
   .dipbar { display: none; font: 700 12px var(--sans); color: #2b1a00; background: var(--amb); border-radius: 4px; padding: 5px 8px; }
   .dipbar.on { display: block; animation: blink 1.2s infinite; }
 
@@ -120,6 +121,7 @@
   .mon.camera img { width: 100%; height: 100%; object-fit: contain; display: block; background: #000; }
   .camtag { position: absolute; font: 700 11px var(--sans); color: #fff; background: rgba(0,0,0,.62); padding: 3px 7px; border-radius: 3px; }
   .camtag.tl { left: 8px; top: 8px; letter-spacing: .1em; }
+  .camedit { position: absolute; right: 8px; top: 6px; min-height: 26px; }
   .camtag.tr { right: 8px; top: 8px; font-family: var(--mono); font-weight: 600; }
   .camtag.bl { left: 8px; bottom: 8px; font-family: var(--mono); font-weight: 600; max-width: calc(100% - 16px); }
   .camtag.cut { background: rgba(23,59,37,.9); color: #7ff0a6; } .camtag.dip { background: rgba(74,54,8,.92); color: var(--amb2); }
@@ -147,21 +149,23 @@
   #heard div:first-child { color: #eef2ff; }
   #heard div { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
-  .banks { flex: none; display: grid; grid-template-columns: minmax(0, 1fr) 420px; gap: 10px; }
+  .banks { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) 420px; gap: 10px; }
   .bank, .trans { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
   .bankhead { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
   .bankhead .help { text-align: right; }
-  .genres { display: grid; grid-template-columns: repeat(9, minmax(0, 1fr)); gap: 6px; }
-  .genres .k { width: 100%; height: 42px; font-size: 11.5px; padding: 3px 8px; }
+  .genres { flex: 1.25; min-height: 0; display: grid; grid-template-columns: repeat(9, minmax(0, 1fr)); grid-auto-rows: 1fr; gap: 7px; }
+  .genres > div { display: flex; flex-direction: column; min-height: 0; }
+  .genres .k { width: 100%; flex: 1; min-height: 46px; font-size: 13px; padding: 3px 8px; }
   .hr { height: 1px; background: var(--line); }
-  .fxrow { display: grid; grid-template-columns: minmax(0, 1fr) 250px; gap: 14px; }
-  .fx { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 5px; }
-  .ambs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 5px; }
-  .fx .k, .ambs .k { font-size: 12px; min-height: 38px; }
+  .fxrow { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) 260px; gap: 14px; }
+  .fxcol { display: flex; flex-direction: column; gap: 6px; min-width: 0; min-height: 0; }
+  .fx { flex: 1; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); grid-auto-rows: 1fr; gap: 7px; }
+  .ambs { flex: 1; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-rows: 1fr; gap: 7px; }
+  .fx .k, .ambs .k { font-size: 13.5px; min-height: 44px; }
   .trans .keys { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px; }
-  .stopall { min-height: 48px; font-size: 15px; letter-spacing: .1em; }
+  .stopall { flex: 1; max-height: 78px; min-height: 52px; font-size: 16px; letter-spacing: .1em; }
   .mode { display: flex; align-items: center; gap: 6px; }
-  .mode .k { min-height: 30px; font-size: 10.5px; flex: 1; padding: 3px 4px; }
+  .mode .k { min-height: 36px; font-size: 11.5px; flex: 1; padding: 3px 4px; }
   .mode .n { width: 104px; font: 600 11.5px var(--sans); color: #c5ccd4; flex: none; }
   .mode .n small { display: block; font-weight: 500; font-size: 10px; color: var(--muted); }
 
@@ -205,7 +209,7 @@
 
   @media (max-width: 1180px) {
     .app { height: auto; }
-    .monitors { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); min-height: 0; }
+    .monitors { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); height: auto; }
     .mon { min-height: 230px; }
     .banks, .setup, .logpage { grid-template-columns: 1fr; }
     .genres { grid-template-columns: repeat(6, minmax(0, 1fr)); }
@@ -255,9 +259,9 @@
         <div class="progfoot">
           <span>Атмосфера: <b id="nowAmb">нет</b></span><span>·</span><span>Эффект: <b id="nowFx">—</b></span>
           <span class="grow"></span>
-          <button class="k sm amb" id="releaseBtn" hidden>Вернуть AI</button>
+          <span class="btns"><button class="k sm amb" id="releaseBtn" hidden>Вернуть AI</button>
           <button class="k sm dark" id="gen" hidden>Источник</button>
-          <button class="k sm dark" id="musicStop">Стоп музыка</button>
+          <button class="k sm dark" id="musicStop">Стоп музыка</button></span>
         </div>
       </div>
 
@@ -272,8 +276,8 @@
       <!-- Камера -->
       <div class="mon camera" id="camMon">
         <img id="cam" alt="кадр камеры">
-        <span class="camtag tl">КАМЕРА</span>
-        <span class="camtag tr" id="camMode"></span>
+        <span class="camtag tl">КАМЕРА<span id="camMode" style="font-weight:600;letter-spacing:0"></span></span>
+        <button class="k sm amb camedit" id="camEdit" title="Отметить на кадре пол сцены: сбоку — кулисы (оффстейдж), спереди — зрители">Разметить сцену</button>
         <span class="camtag bl" id="camNote"></span>
         <div class="camerr" id="camErr" hidden></div>
         <div class="camoff" id="camOff" hidden>Камера выключена.<br>Выбрать камеру — вкладка «Площадка».</div>
@@ -315,11 +319,11 @@
         <div class="genres" id="pool"></div>
         <div class="hr"></div>
         <div class="fxrow">
-          <div style="display:flex;flex-direction:column;gap:6px;min-width:0">
+          <div class="fxcol">
             <div class="bankhead"><span class="sec">Эффекты · клавиши</span><span class="help">красная рамка — громкие, только вручную</span></div>
             <div class="fx" id="effects"></div>
           </div>
-          <div style="display:flex;flex-direction:column;gap:6px">
+          <div class="fxcol">
             <span class="sec">Атмосфера · только вручную</span>
             <div class="ambs" id="ambience"></div>
           </div>
@@ -673,6 +677,7 @@ function render(s) {
   const n = items.length + (s.armed ? 1 : 0);
   setText($("prevCount"), n ? `${n} событ.` : "");
   $("suggEmpty").hidden = !!n;
+  $("nextInfo").hidden = !!n;
   $("preview").className = "mon preview" + (n ? "" : " idle");
   // что дальше по музыке и сцене
   let info;
@@ -692,7 +697,9 @@ function render(s) {
   for (const id of ["camErr", "camErr2"]) { $(id).hidden = !L.camera_error; setText($(id), L.camera_error || ""); }
   const SC = L.scene_cast;
   const cutModeTxt = { AUTO: "АВТО", SUGGEST: "ПОДСКАЗКА", OFF: "ВЫКЛ" };
-  setText($("camMode"), L.camera ? "смена сцены: " + (cutModeTxt[s.scene_cut_mode] || s.scene_cut_mode) : "");
+  setText($("camMode"), L.camera ? " · смена сцены: " + (cutModeTxt[s.scene_cut_mode] || s.scene_cut_mode) : "");
+  $("camEdit").hidden = !(L.camera && SC);
+  setText($("camEdit"), SC && SB0(L) ? "Разметка сцены" : "Разметить сцену");
   let note = "", ncls = "";
   if (L.camera) {
     const ev = [];
@@ -710,7 +717,6 @@ function render(s) {
     note = parts.join(" · ") || "люди в кадре: зелёная — на сцене, серая — кулисы, синяя — зритель";
   }
   setText($("camNote"), note); $("camNote").className = "camtag bl " + ncls; $("camNote").hidden = !L.camera;
-  $("camMode").hidden = !L.camera;
 
   // ---- уровни ----
   const lv = Object.values(s.input.levels || {});
@@ -884,6 +890,8 @@ let floorPick = null;
 function floorCancel(msg) { floorPick = null; $("bigcam").classList.remove("picking"); viewDragging = false; if (msg) setText($("floorNote"), msg); }
 $("floorBtn").onclick = () => { floorPick = []; $("bigcam").classList.add("picking"); viewDragging = true;
   setText($("floorNote"), "Кликните по кадру угол 1 из 4: " + CORNERS[0] + " (Esc — отмена)"); };
+$("camEdit").onclick = () => { showTab("setup"); if (!(state && SB0(state.listen))) $("floorBtn").click(); };
+function SB0(L) { const b = L && L.stage_bounds; return !!(b && (b.floor || b.left[0] > 0 || b.left[1] > 0 || b.right[0] < 1 || b.right[1] < 1 || (b.front && b.front[0] < 1))); }
 $("floorClear").onclick = () => send({ cmd: "stage_bounds", ...boundsNow(), floor: null });
 $("camSetup").addEventListener("click", (e) => {
   if (!floorPick) return;
