@@ -79,7 +79,11 @@ class MusicDirector:
         self._pool_cache_size = pool_cache
         self._pool_loading: dict[str, Future] = {}
         self._pool_pending: tuple[MusicState, str] | None = None  # ждёт загрузки файла
-        self._pool_next: dict[str, int] = {}
+        # мелодии пула — в случайном порядке без повторов (каждая по разу, потом заново; одна и та же —
+        # не дважды подряд): ключ → (сколько мелодий, какие ещё не звучали)
+        self._bags: dict[str, tuple[int, list[int]]] = {}
+        self._last_pick: dict[str, int] = {}
+        self._rng = random.Random()
         self._loader = ThreadPoolExecutor(1, thread_name_prefix="pool-load")
         self.generator_retry = generator_retry
         self._gen_failed_at: float | None = None
@@ -193,21 +197,37 @@ class MusicDirector:
         return MusicState(id=f"pool:{st.genre}/{t.n}", channel="music", label=label, file=t.file,
                           fade_in=3.0, fade_out=3.0, gain_db=v.gain_db)
 
+    def _pick(self, key: str, n: int) -> tuple[int, int | None]:
+        """Случайная мелодия без повторов: каждая из n — по разу в случайном порядке, потом новый круг;
+        одна и та же не звучит дважды подряд (и на стыке кругов). Возвращает её и следующую (для предзагрузки)."""
+        size, rest = self._bags.get(key, (0, []))
+        if size != n or not rest:
+            rest = list(range(n))
+            self._rng.shuffle(rest)
+            last = self._last_pick.get(key)
+            if n > 1 and rest[0] == last:
+                rest[0], rest[-1] = rest[-1], rest[0]
+        i, rest = rest[0], rest[1:]
+        self._bags[key] = (n, rest)
+        self._last_pick[key] = i
+        return i, (rest[0] if rest else None)
+
     def play_pool(self, genre: str, owner: str = "manual") -> str:
-        """Следующая мелодия жанра (по кругу) с плавным переходом. Генератор при этом молчит."""
+        """Кнопка жанра: случайная мелодия жанра без повторов, с плавным переходом. Генератор при этом молчит."""
         tracks = self.pool_tracks(genre)
         if not tracks:
             self.journal.write("music", action="pool_empty", genre=genre)
             return "no_pool"
-        i = self._pool_next.get(genre, 0) % len(tracks)
-        self._pool_next[genre] = i + 1
+        i, nxt = self._pick(f"button:{genre}", len(tracks))
         result = self._play_pool_track(self.pool_state(tracks[i], len(self.registry.pool[genre])), owner)
-        self._prefetch(tracks[(i + 1) % len(tracks)].file)
+        if nxt is not None:
+            self._prefetch(tracks[nxt].file)
         return result
 
     def _pool_for(self, state: MusicState, rotate: bool = False) -> PoolTrack | None:
         """Резерв из пула для стиля: тот же жанр (лучше тот же инструмент, потом настроение).
-        rotate — по кругу через все мелодии жанра (нейтральный фон: не одна и та же каждую сцену)."""
+        rotate — нейтральный фон: все мелодии жанра в случайном порядке без повторов (не одна и та же каждую сцену).
+        Иначе — случайная из подходящих (тот же инструмент, иначе настроение, иначе любая), тоже без повторов."""
         if not state.id.startswith("style:"):
             return None
         style = MusicStyle.parse(state.id.removeprefix("style:"))
@@ -215,17 +235,15 @@ class MusicDirector:
         if not tracks:
             return None
         if rotate:
-            # первая — случайная (каждое шоу начинается по-разному), дальше — по кругу
-            i = self._pool_next.setdefault(f"rotate:{style.genre}", random.randrange(len(tracks))) % len(tracks)
-            self._pool_next[f"rotate:{style.genre}"] = i + 1
-            return tracks[i]
-        for same in (lambda t: t.style.instrument == style.instrument, lambda t: t.style.mood == style.mood):
+            return tracks[self._pick(f"rotate:{tracks[0].style.genre}", len(tracks))[0]]
+        for name, same in (("instrument", lambda t: t.style.instrument == style.instrument),
+                           ("mood", lambda t: t.style.mood == style.mood), ("any", lambda t: True)):
             hit = [t for t in tracks if same(t)]
             if hit:
-                return hit[0]
-        i = self._pool_next.get(style.genre, 0) % len(tracks)
-        self._pool_next[style.genre] = i + 1
-        return tracks[i]
+                key = f"style:{tracks[0].style.genre}:{name}:" + (style.instrument if name == "instrument" else
+                                                                   style.mood if name == "mood" else "")
+                return hit[self._pick(key, len(hit))[0]]
+        return None
 
     def _fallback(self, state: MusicState, owner: str) -> str:
         """Генератор недоступен: запись из пула (id стиля сохраняется — модель не будет её «перевыбирать»)."""

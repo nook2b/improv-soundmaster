@@ -254,3 +254,14 @@ def test_scheduler_budget_stops_requests(system, clock):
     asyncio.run(s.step())
     s.on_transcript(Transcript("два", 0, clock.now(), clock.now(), 0.1))
     assert s.stopped_by_budget and s.should_request() is None
+
+
+def test_prompt_frame_is_only_for_pantomime():
+    """Импровизация: место, роли, пол и костюмы — из реплик; кадр — только пантомима (Иван, 2026-11-28:
+    белый зал с картинами модель приняла за «галерею»)."""
+    from soundmaster.brain.prompt import SYSTEM_PROMPT
+
+    assert "ТОЛЬКО чтобы увидеть пантомиму" in SYSTEM_PROMPT
+    for word in ("стенах, картинах", "одежде, поле", "по РЕПЛИКАМ"):
+        assert word in SYSTEM_PROMPT
+    assert "место, персонажи, жанр. Пиши" not in SYSTEM_PROMPT  # старая формулировка заметки

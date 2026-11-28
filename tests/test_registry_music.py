@@ -329,27 +329,32 @@ def _wait(music, pred, timeout=5.0):
         time.sleep(0.01)
 
 
-def test_pool_button_plays_next_track_with_crossfade(system, registry):
+def test_pool_button_plays_random_track_with_crossfade(system, registry):
+    """Кнопка жанра: случайная мелодия, повторное нажатие — другая, с плавным переходом; без повторов,
+    пока не прозвучат все, и никогда одна и та же дважды подряд (решение Ивана 2026-11-28: «рандомно»)."""
     make, engine, mixer, journal = system
     c = make()
     _fake_pool(registry, "folk")
+    n = len(registry.pool["folk"])
     assert c.manual_pool("folk") == "pool_loading"
     _wait(c.music, lambda: "music" in c.music.active)
     cur = c.music.active["music"]
-    assert cur.state.id == "pool:folk/1" and cur.source == "file" and cur.owner == "manual"
-    assert "балалайка" not in cur.state.label and "1/4" in cur.state.label
+    first = cur.state.id
+    assert first.startswith("pool:folk/") and cur.source == "file" and cur.owner == "manual"
+    assert f"/{n}" in cur.state.label
     first_voice = cur.voice_id
     for _ in range(SR // 256):
         mixer.render(256)  # первая успела зазвучать
-    c.manual_pool("folk")  # повторно — следующая
-    _wait(c.music, lambda: c.music.active["music"].state.id == "pool:folk/2")
+    c.manual_pool("folk")  # повторно — другая
+    _wait(c.music, lambda: c.music.active["music"].state.id != first)
     mixer.render(64)
     old = next(v for v in mixer.voices if v.id == first_voice)
     assert old.stopping and old.env_step < 1.0 / 64  # уходит плавно, а не обрывается
-    for _ in range(len(registry.pool["folk"]) - 1):
-        c.manual_pool("folk")
-        c.music.tick()
-    _wait(c.music, lambda: c.music.active["music"].state.id == "pool:folk/1")  # по кругу
+    picks = [c.music._pick("check", n)[0] for _ in range(n * 20)]
+    for k in range(20):
+        assert sorted(picks[k * n:(k + 1) * n]) == list(range(n))  # каждый круг — все по разу
+    assert all(a != b for a, b in zip(picks, picks[1:]))  # и не дважды подряд, даже на стыке кругов
+    assert len({tuple(picks[k * n:(k + 1) * n]) for k in range(20)}) > 1  # порядок случайный
 
 
 def test_pool_is_reserve_when_generator_is_down(system, registry, clock):

@@ -188,14 +188,16 @@ def test_generator_failure_falls_back_once_while_pool_loads(system, registry):
     music.set_style(style)
     assert music.channel_source("music") == "generator"
     _stuck_loader(music)
-    pool_next = dict(music._pool_next)
     gen.error = "нет сети"
     for _ in range(50):
         music.tick()
     acts = [r.get("action") for r in journal.records]
     assert acts.count("fallback") == 1
     assert acts.count("pool_fallback") == 1 and acts.count("pool_loading") == 1
-    assert music._pool_next == pool_next
+    bags = dict(music._bags)
+    for _ in range(20):
+        music.tick()
+    assert music._bags == bags  # резерв выбран один раз, а не на каждом такте
     assert music.current().id == f"style:{style.id}"  # для модели выбор прежний
 
 

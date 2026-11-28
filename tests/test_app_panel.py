@@ -176,12 +176,13 @@ def test_panel_genre_button_plays_pool(tmp_path):
         assert next(g for g in lib["pool"] if g["genre"] == "folk")["available"] == 0
         assert handle_command(app, {"cmd": "pool", "genre": "noir"})["result"] in ("pool", "pool_loading")
         t0 = time.time()
-        while (app.status()["music"]["active"].get("music", {}).get("state") != "pool:noir/1"
+        while (not app.status()["music"]["active"].get("music", {}).get("state", "").startswith("pool:noir/")
                and time.time() - t0 < 5):
             app.controller.tick()
             time.sleep(0.02)
         cur = app.status()["music"]["active"]["music"]
-        assert cur["state"] == "pool:noir/1" and f"1/{noir['total']}" in cur["label"]
+        n = cur["state"].removeprefix("pool:noir/")  # мелодия случайная (без повторов)
+        assert cur["state"].startswith("pool:noir/") and f"{n}/{noir['total']}" in cur["label"]
         assert handle_command(app, {"cmd": "pool", "genre": "folk"})["result"] == "no_pool"
     finally:
         app.stop()
