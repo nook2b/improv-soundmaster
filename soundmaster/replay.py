@@ -58,7 +58,9 @@ class ReplayOptions:
     video: bool = True
     out_dir: Path | None = None
     max_seconds: float | None = None
+    start_seconds: float = 0.0  # начать с этой секунды записи (кусок шоу; лучше — с известной смены сцены)
     cuts: list[float] | None = None  # известные смены сцены (секунды записи, из разметки) — проверка «мозга» без ошибок детектора
+    content_only: bool = False  # быстрый прогон с облачной моделью: проверка содержания, задержки не настоящие
 
 
 def _stage_bounds(cfg) -> StageBounds:
@@ -119,7 +121,7 @@ class Replay:
         bcfg = cfg.raw.get("brain") or {}
         if brain is None:
             brain = make_brain(opts.brain or bcfg.get("provider", "off"), self.registry, bcfg)
-        if brain is not None and self.fast and brain.name not in ("fake",):
+        if brain is not None and self.fast and brain.name not in ("fake",) and not opts.content_only:
             raise ValueError("облачная модель — только в реальном темпе (--speed 1): иначе задержки неверны")
         self.brain = brain
         self.scheduler = (BrainScheduler(brain, self.controller, self.journal, self.clock,
@@ -168,6 +170,8 @@ class Replay:
         for ev in merged:
             if self.opts.max_seconds and ev[0] > self.opts.max_seconds:
                 break
+            if ev[0] < self.opts.start_seconds:
+                continue
             yield ev
 
     # ---- запуск ------------------------------------------------------------------------

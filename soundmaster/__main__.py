@@ -74,12 +74,16 @@ def main(argv: list[str] | None = None) -> int:
     rp.add_argument("--brain", choices=["openai", "gemini", "off"], help="облачная модель (по умолчанию — из show.yaml)")
     rp.add_argument("--transcript", help="готовая расшифровка вместо распознавания: строки «0:12-0:15 текст»")
     rp.add_argument("--fast", action="store_true", help="быстрее реального времени (только без облачной модели)")
+    rp.add_argument("--content-only", action="store_true",
+                    help="с --fast: облачная модель тоже работает — проверка того, что она понимает и выбирает; "
+                         "задержки при этом не настоящие (для них — реальный темп)")
     rp.add_argument("--scene-cut", choices=["OFF", "SUGGEST", "AUTO"], help="режим «монтажа» для прогона")
     rp.add_argument("--scene-cut-detector", choices=["people", "pixel"],
                     help="чем ловить «монтаж»: обученной моделью (people) или старым детектором по пикселям")
     rp.add_argument("--clean-feed", action="store_true", help="считать звук чистым (как с петличек)")
     rp.add_argument("--no-video", action="store_true", help="не анализировать картинку")
     rp.add_argument("--max-seconds", type=float, help="прогнать только начало записи")
+    rp.add_argument("--start-seconds", type=float, default=0.0, help="начать с этой секунды записи")
     rp.add_argument("--cuts", help="файл с известными сменами сцены (секунды записи, по одной в строке) — "
                     "проверка «мозга» по настоящим сценам, без ошибок детектора (обычно с --no-video)")
     ch = sub.add_parser("check", help="проверить конфигурацию")
@@ -189,6 +193,8 @@ def main(argv: list[str] | None = None) -> int:
             scene_cut_mode=args.scene_cut, scene_cut_kind=args.scene_cut_detector, clean_feed=args.clean_feed, video=not args.no_video,
             max_seconds=args.max_seconds,
             cuts=[float(x) for x in Path(args.cuts).read_text(encoding="utf-8").split()] if args.cuts else None,
+            content_only=args.content_only,
+            start_seconds=args.start_seconds,
         )
         if not opts.media.exists():
             raise FileNotFoundError(f"нет файла {opts.media}")

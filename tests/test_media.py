@@ -318,3 +318,13 @@ def test_camera_zoom_crop_and_run_flags():
 
     apply_run_overrides(Cfg, zoom=1.3, center="0.5,0.6")
     assert Cfg.raw["video"]["zoom"] == 1.3 and Cfg.raw["video"]["center"] == [0.5, 0.6]
+
+
+def test_scripted_asr_line_goes_out_once():
+    """Строка расшифровки, которая перекрывает несколько фраз VAD, уходит один раз, а не в каждую."""
+    from soundmaster.media.asr import ScriptedASR
+
+    a = ScriptedASR([(0.0, 5.0, "длинная реплика"), (5.5, 6.0, "короткая")])
+    assert a.transcribe(None, 0.5, 2.0) == "длинная реплика"
+    assert a.transcribe(None, 2.5, 4.0) == ""  # та же строка второй раз не приходит
+    assert a.transcribe(None, 5.4, 6.2) == "короткая"
