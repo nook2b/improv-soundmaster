@@ -362,7 +362,7 @@ canvas.tl{width:100%;display:block;border-radius:6px;cursor:pointer;background:v
 <div class="bar" title="Размечено роликов во всех видео"><i id="totalBar"></i></div>
 <div class="vids" id="vids" aria-label="Видео"></div>
 
-<div class="player"><div id="yt"></div><video id="lv" playsinline preload="auto" hidden></video><canvas id="ov"></canvas></div>
+<div class="player"><div id="yt"></div><video id="lv" playsinline preload="auto" controls hidden></video><canvas id="ov"></canvas></div>
 <canvas class="tl" id="tlFull" aria-label="Всё видео"></canvas>
 <canvas class="tl" id="tlZoom" aria-label="±1 минута вокруг текущего места"></canvas>
 <div class="row legend muted"><span><i style="background:var(--cut)"></i>монтаж</span><span><i style="background:var(--no)"></i>не монтаж</span>
@@ -416,6 +416,8 @@ class LocalPlayer{constructor(el){this.el=el;this.vid=""}
  getPlayerState(){return this.el.paused?2:1}getCurrentTime(){return this.el.currentTime}getDuration(){return isFinite(this.el.duration)?this.el.duration:0}
  setPlaybackRate(r){this.el.playbackRate=r}getPlaybackRate(){return this.el.playbackRate}getVideoData(){return{video_id:this.vid}}}
 const lp=new LocalPlayer(document.getElementById("lv"));
+// после клика по кнопкам плеера клавиатура — снова странице (пробел, 1/2/3, M), а не плееру
+document.getElementById("lv").addEventListener("focus",e=>e.target.blur());
 const isLocal=v=>{const d=vids.find(x=>x.video===v);return !!(d&&d.local&&!d.youtube)};
 const NAMES={cut:"монтаж",cut_other:"монтаж (человека нет в рамках)",no:"не монтаж",unsure:"непонятно"};
 const css=n=>getComputedStyle(document.documentElement).getPropertyValue(n).trim();
