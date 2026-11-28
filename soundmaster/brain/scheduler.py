@@ -162,13 +162,19 @@ class BrainScheduler:
             # мелодия: 2026-11-26 модель 12 раз просила фортепиано, а в нейтральном пуле оно одно)
             lines.append("МУЗЫКА ИЗ ЗАПИСЕЙ (генератор не работает): выбирай genre и instrument только из этого "
                          "списка, mood — какой указан у мелодии:")
+            v = c.registry.vocabulary
             for genre, styles in catalog.items():
-                lines.append(f"  {genre}: " + ", ".join(f"{st.instrument} ({st.mood})" for st in styles))
+                lab = v.genres[genre].label if v and genre in v.genres else genre
+                lines.append(f"  {genre} «{lab}»: " + ", ".join(f"{st.instrument} ({st.mood})" for st in styles))
+            if "underscore" in catalog and "comedy" in catalog:
+                # прослушка «Компота 9» (Иван, 2026-11-28): смешные сцены получали нейтральный фон «озорство»
+                lines.append("Смешная или абсурдная сцена — comedy (или жанр мира сцены: folk, period, scifi…), "
+                             "а не underscore; underscore — только бытовая сцена без юмора или пока сцена не ясна.")
         used = [MusicStyle.parse(sid).instrument for scene, sid in c.music_history if scene != c.state.scene_id]
         if used and c.registry.vocabulary is not None and c.registry.vocabulary.solo:
             have = {st.instrument for styles in catalog.values() for st in styles}
             fresh = [i for i in c.registry.vocabulary.instruments if i not in used and (not have or i in have)]
-            lines.append("Давно не звучали (предпочти их): " + ", ".join(fresh[:8]) + ".")
+            lines.append("Давно не звучали (предпочти их, если они есть в подходящем жанре): " + ", ".join(fresh[:8]) + ".")
         if c.state.armed:
             lines.append(f"Взведено: {c.state.armed.effect}.")
         recent = [p for p in c.played if now - p.t < 60]

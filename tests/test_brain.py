@@ -283,9 +283,9 @@ def test_context_lists_pool_when_generator_is_off(system, clock, tmp_path):
     s = BrainScheduler(brain, c, journal, clock, SchedulerConfig(min_interval=0))
     ctx, _ = s.build_context()
     assert "МУЗЫКА ИЗ ЗАПИСЕЙ" in ctx
-    line = next(x for x in ctx.splitlines() if x.strip().startswith("noir:"))
+    line = next(x for x in ctx.splitlines() if x.strip().startswith("noir «Нуар/детектив»:"))  # с русским названием
     assert all(f"{t.style.instrument} ({t.style.mood})" in line for t in reg.pool["noir"][:2])
-    assert not any(x.strip().startswith("folk:") for x in ctx.splitlines())  # жанра без файлов нет в списке
+    assert not any(x.strip().startswith("folk ") for x in ctx.splitlines())  # жанра без файлов нет в списке
 
     class Gen:
         healthy = True
