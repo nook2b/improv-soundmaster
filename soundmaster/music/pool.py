@@ -35,7 +35,16 @@ SPEECH_EQ = "equalizer=f=3200:t=o:w=1.3:g=-3"  # вырез 2–5 кГц: сог
 ELEVEN_URL = "https://api.elevenlabs.io/v1/music"
 ELEVEN_MODEL = "music_v2_5"  # по умолчанию API берёт старую music_v1
 ELEVEN_SKIP = 0.5  # с: начало записи ElevenLabs не берём (атака первой ноты)
-ELEVEN_TEMPO = {"slow": "slow tempo", "medium": "relaxed moderate pace", "fast": "gently moving pace"}
+ELEVEN_TEMPO = {"slow": "slow tempo", "medium": "moderate pace, gently flowing", "fast": "lively brisk pace, light and bouncy"}
+ELEVEN_BPM_ADD = {"slow": 0, "medium": 20, "fast": 40}  # к bpm словаря (66): 66 / 86 / 106
+# Фактура по энергии и темпу. Раньше у всех — «редко, много тишины, мягко»: пул вышел меланхоличным
+# (Иван, 2026-11-28: «много меланхоличных, хочется динамичнее»). Живые мелодии — без пауз и тишины.
+ELEVEN_TEXTURE = {
+    "calm": ["sparse, lots of silence between phrases", "soft steady dynamics, constant intensity"],
+    "flowing": ["light flowing phrases with short breaths", "steady dynamics, constant intensity"],
+    "lively": ["lively bouncy repeating motif, continuous movement", "bright, energetic but light touch",
+               "steady dynamics, constant intensity"],
+}
 # Чего не должно быть в мелодии пула: «используйте negative_styles щедро» (гайд ElevenLabs).
 ELEVEN_NEGATIVE = ["vocals", "humming", "choir", "drums", "percussion", "bassline", "chords", "accompaniment",
                    "pads", "drones", "orchestra", "string section", "second instrument", "build-up", "crescendo",
@@ -136,16 +145,22 @@ def eleven_plan(registry: Registry, t: PoolTrack, seconds: float) -> dict:
     assert vocab is not None
     st = t.style
     g, m = vocab.genres[st.genre], vocab.moods[st.mood]
-    bpm = vocab.preset(st)["config"].get("bpm", 66) + (10 if st.tempo == "medium" else 0)
+    base = vocab.preset(st)["config"].get("bpm", 66)
+    bpm = base + ELEVEN_BPM_ADD.get(st.tempo, 0) // (2 if base >= 90 else 1)  # клуб (100): 100 / 110 / 120
+    lively = st.tempo == "fast" or st.energy == "high"
+    texture = ELEVEN_TEXTURE["lively" if lively else "flowing" if st.energy == "medium" or st.tempo == "medium"
+                             else "calm"]
     beat = g.config.get("mute_drums") is False  # жанр с битом (клуб): бочка разрешена
     pos = (_styles(vocab.instruments[st.instrument].text) + _styles(t.extra)
            + (_styles(g.solo) if g.solo else ["just one solo instrument playing alone"])
            + _styles(g.text) + _styles(m.text) + [ELEVEN_TEMPO.get(st.tempo, "slow tempo")]
-           + [f"{bpm} BPM", "minimal underscore beneath spoken theatre dialogue",
-              "sparse, lots of silence between phrases", "soft steady dynamics, constant intensity",
+           + [f"{bpm} BPM", "minimal underscore beneath spoken theatre dialogue", *texture,
               "close-mic'd, dry, intimate room", "seamless loop-friendly repeating motif"])
     neg = [n for n in ELEVEN_NEGATIVE if not (beat and n in ("drums", "percussion"))
-           and not (st.instrument == "doublebass" and n == "bassline")]
+           and not (st.instrument == "doublebass" and n == "bassline")
+           and not ((lively or st.energy == "medium") and n in ("fast tempo", "busy melody"))]
+    if lively or st.energy == "medium":
+        neg += ["melancholic", "sad", "slow ballad"]
     if beat:
         neg += ["snare", "hi-hats", "claps"]
     return {"chunks": [{"text": "[Instrumental loop]", "duration_ms": int(seconds * 1000),

@@ -38,20 +38,31 @@ def _targets(registry: Registry) -> dict[str, tuple[str, str]]:
 
 
 def convert(src: Path, dst: Path, channel: str) -> None:
-    filters = []
-    if channel in ("sfx", "sting"):
-        # Тишина в начале (тише −50 дБ) срезается; 5 мс запаса, чтобы не съесть атаку.
-        filters.append("silenceremove=start_periods=1:start_threshold=-50dB:start_silence=0.005")
-    filters.append(f"loudnorm=I={LOUDNESS.get(channel, -20.0)}:TP=-1.5:LRA=20")
     dst.parent.mkdir(parents=True, exist_ok=True)
     tmp = dst.with_suffix(".tmp.wav")
-    cmd = ["ffmpeg", "-v", "error", "-y", "-i", str(src), "-vn", "-af", ",".join(filters),
-           "-ar", "48000", "-ac", "2", "-c:a", "pcm_s16le", str(tmp)]
-    r = subprocess.run(cmd, capture_output=True, text=True)
-    if r.returncode != 0:
+    trimmed = dst.with_suffix(".trim.wav")
+
+    def run(inp: Path, af: str, out: Path) -> None:
+        cmd = ["ffmpeg", "-v", "error", "-y", "-i", str(inp), "-vn", "-af", af,
+               "-ar", "48000", "-ac", "2", "-c:a", "pcm_s16le", str(out)]
+        try:
+            r = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
+        except subprocess.TimeoutExpired:
+            raise RuntimeError("ffmpeg завис (больше 2 минут)") from None
+        if r.returncode != 0:
+            raise RuntimeError(r.stderr.strip()[-300:] or "ffmpeg: ошибка")
+
+    try:
+        if channel in ("sfx", "sting"):
+            # Тишина в начале (тише −50 дБ) срезается; 5 мс запаса, чтобы не съесть атаку. Отдельным
+            # проходом: silenceremove и loudnorm в одной цепочке у ffmpeg 6 иногда зависают навсегда.
+            run(src, "silenceremove=start_periods=1:start_threshold=-50dB:start_silence=0.005", trimmed)
+            src = trimmed
+        run(src, f"loudnorm=I={LOUDNESS.get(channel, -20.0)}:TP=-1.5:LRA=20", tmp)
+        tmp.replace(dst)
+    finally:
         tmp.unlink(missing_ok=True)
-        raise RuntimeError(r.stderr.strip()[-300:] or "ffmpeg: ошибка")
-    tmp.replace(dst)
+        trimmed.unlink(missing_ok=True)
 
 
 def import_sounds(registry: Registry, folder: Path, force: bool = False) -> ImportReport:

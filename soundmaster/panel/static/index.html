@@ -46,6 +46,7 @@
   .danger { background: #3a1416; border-color: var(--danger); }
   .help { font-size: 12px; color: var(--muted); }
   #modeBtn { font-size: 17px; font-weight: 600; }
+  #fxAuto.off { border-color: var(--warn); color: var(--warn); }
   #modeBtn.auto { background: #133a26; border-color: var(--ok); }
   #modeBtn.manual { background: #4a3608; border-color: var(--warn); }
   #modeBtn .sub { color: var(--text); opacity: .8; font-weight: 400; }
@@ -185,7 +186,7 @@
     </section>
 
     <section class="card">
-      <h2>Эффекты</h2>
+      <h2>Эффекты<span class="grow"></span><button id="fxAuto" class="small" title="Выкл: AI, слова-подводки и жесты не запускают и не подсказывают эффекты; кнопки работают">Эффекты AI: —</button></h2>
       <div class="grid" id="effects"></div>
     </section>
 
@@ -301,6 +302,8 @@ function render(s) {
   const age = Math.max(0, Math.floor(s.scene_age || 0));
   $("scene").textContent = `Сцена ${s.scene_id} · ${Math.floor(age / 60)}:${String(age % 60).padStart(2, "0")}` + (s.scene_hint ? ` · ${s.scene_hint}` : "");
   $("modeBtn").className = auto ? "auto" : "manual";
+  $("fxAuto").textContent = s.effects_auto ? "Эффекты AI: вкл" : "Эффекты AI: выкл";
+  $("fxAuto").classList.toggle("off", !s.effects_auto);
   $("undoCut").disabled = !s.can_undo_cut;
   $("modeTitle").textContent = auto ? "Автопилот" : "Ручное управление";
   $("modeSub").textContent = auto ? "AI ведёт музыку и сцены · нажмите — взять управление" : "AI только подсказывает · нажмите — вернуть автопилот";
@@ -548,6 +551,7 @@ $("cam").addEventListener("click", (e) => {
 // окно камеры: кадр раз в секунду (только когда камера включена)
 setInterval(() => { if ($("camBox").style.display !== "none" && (viewDragging || Date.now() % 1000 < 260)) $("cam").src = "/camera.png?t=" + Date.now(); }, 250);
 $("modeBtn").onclick = () => send({ cmd: "automation", enabled: !(state && state.automation) });
+$("fxAuto").onclick = () => send({ cmd: "effects_auto", enabled: !(state && state.effects_auto) });
 $("newScene").onclick = () => { send({ cmd: "new_scene", hint: $("hint").value }); $("hint").value = ""; };
 $("stopAi").onclick = () => send({ cmd: "stop_ai" });
 $("undoCut").onclick = () => { flash($("undoCut")); send({ cmd: "undo_scene_cut" }); };
