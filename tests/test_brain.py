@@ -291,3 +291,11 @@ def test_context_lists_pool_when_generator_is_off(system, clock, tmp_path):
         healthy = True
     c.music.generator, c.music.use_generator = Gen(), True  # генератор работает — список не нужен
     assert "МУЗЫКА ИЗ ЗАПИСЕЙ" not in s.build_context()[0]
+
+
+def test_prompt_comedy_tone_and_no_invented_place():
+    """«Компот 9»: смешные сцены со словами про смерть и похороны «мозг» принимал за драму, место выдумывал."""
+    from soundmaster.brain.prompt import SYSTEM_PROMPT
+
+    assert "комедийное импров-шоу" in SYSTEM_PROMPT and "преувеличение ради смеха" in SYSTEM_PROMPT
+    assert "не придумывай «комнату»" in SYSTEM_PROMPT
