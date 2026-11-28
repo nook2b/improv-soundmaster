@@ -60,6 +60,10 @@ sounds:
       - press photographer camera, sharp shutter click and flash pop
       - vintage flashbulb pop with a camera shutter click
       - point-and-shoot camera taking a photo, shutter click, flash pop, then electronic flash charging whine
+      # раунд 3 (Иван): «цифровой фотоаппарат»
+      - modern digital camera taking a photo, autofocus double beep then crisp shutter click
+      - compact digital camera, electronic shutter click sound with a short flash pop
+      - digital SLR camera, quick beep-beep focus confirmation and mechanical mirror shutter clack
 
   hit:
     label: Удар

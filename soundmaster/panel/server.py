@@ -51,6 +51,8 @@ def handle_command(app: App, msg: dict[str, Any]) -> dict[str, Any] | None:
         c.new_scene(msg.get("hint", ""), keep_music=bool(msg.get("keep_music", False)))
     elif cmd == "automation":
         c.set_automation(bool(msg["enabled"]))
+    elif cmd == "effects_auto":
+        c.set_effects_auto(bool(msg["enabled"]))
     elif cmd == "stop_ai":
         c.stop_ai_sound()
     elif cmd == "stop_all":

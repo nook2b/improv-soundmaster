@@ -75,6 +75,7 @@ class ControllerState:
     scene_id: int = 1
     connection_id: int = 0
     automation_enabled: bool = True
+    effects_auto: bool = True  # «Эффекты AI»: выкл — эффекты только кнопками (подсказки, взведение, жесты — нет)
     scene_hint: str = ""
     suggestions: dict[int, Suggestion] = field(default_factory=dict)
     armed: Armed | None = None
@@ -424,6 +425,8 @@ class Controller:
             return log(Decision("blocked", effect_id, "not_sync_effect"))
         if source != "manual" and effect.human_only:
             return log(Decision("blocked", effect_id, "human_only"))
+        if source != "manual" and not self.state.effects_auto:
+            return log(Decision("blocked", effect_id, "effects_off"))
         if scene_id is not None and scene_id != self.state.scene_id:
             return log(Decision("blocked", effect_id, "stale_scene"))
         if connection_id is not None and connection_id != self.state.connection_id:
@@ -473,6 +476,8 @@ class Controller:
             # Режим, автоматика и вход могли измениться после взведения: проверяем ещё раз.
             if effect.mode == "OFF":
                 return log(Decision("blocked", a.effect, "mode_off"))
+            if not self.state.effects_auto:
+                return log(Decision("blocked", a.effect, "effects_off"))
             why = self._auto_fire_block(effect)
             if why:
                 extra["why"] = why
@@ -490,6 +495,17 @@ class Controller:
         if not enabled:
             self.music.release_dip()  # музыку ведёт человек: приглушение «ждём проверки монтажа» снимается
         self.journal.write("operator", action="automation", enabled=enabled)
+
+    def set_effects_auto(self, enabled: bool) -> None:
+        """«Эффекты AI» вкл/выкл. Выкл: подсказки, взведение и (потом) жесты не дают эффектов,
+        уже показанные подсказки и взведённый эффект снимаются; кнопки пульта работают как всегда."""
+        self.state.effects_auto = enabled
+        if not enabled:
+            self._drop_suggestions(kind="effect")
+            self._drop_suggestions(kind="scene_end")
+            if self.state.armed and self.state.armed.source != "manual":
+                self._disarm("effects_off")
+        self.journal.write("operator", action="effects_auto", enabled=enabled)
 
     def stop_ai_sound(self) -> None:
         """Отключить автоматику и остановить все звуки, запущенные AI (фон — с коротким fade)."""
@@ -628,6 +644,8 @@ class Controller:
             return log(Decision("blocked", effect_id, "unknown_effect"))
         if effect.mode == "OFF":
             return log(Decision("blocked", effect_id, "mode_off"))
+        if not self.state.effects_auto:
+            return log(Decision("blocked", effect_id, "effects_off"))
         if not self.engine.available(effect):
             return log(Decision("blocked", effect_id, "file_missing"))
         # 2. актуальность
@@ -790,6 +808,8 @@ class Controller:
 
         if scene_id != self.state.scene_id or connection_id != self.state.connection_id:
             return log(Decision("blocked", "scene_end", "stale"))
+        if not self.state.effects_auto:
+            return log(Decision("blocked", "scene_end", "effects_off"))
         active = [s for s in self.state.suggestions.values() if s.kind == "scene_end"]
         if len(active) >= int(cfg["max_active"]):
             return log(Decision("deduped", "scene_end", "already_suggested"))
@@ -826,6 +846,7 @@ class Controller:
             "scene_age": round(now - self.state.t_scene_start, 1),
             "can_undo_cut": self._before_cut is not None and now - self._before_cut["t"] <= self.UNDO_CUT_WINDOW,
             "automation": self.state.automation_enabled,
+            "effects_auto": self.state.effects_auto,
             "clean_actor_feed": self.clean_actor_feed,
             "suggestions": [s.as_dict(now) for s in self.state.suggestions.values()],
             "armed": None if not self.state.armed else {

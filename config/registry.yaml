@@ -50,6 +50,15 @@ effects:
     hotkey: "3"
     cooldown: 5
 
+  phone_mobile:
+    label: Мобильный
+    file: sfx/phone_mobile.wav
+    channel: sfx
+    class: context
+    mode: SUGGEST
+    hotkey: "8"
+    cooldown: 5
+
   knock:
     label: Стук в дверь
     file: sfx/knock.wav

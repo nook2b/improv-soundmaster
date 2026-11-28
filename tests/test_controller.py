@@ -596,3 +596,19 @@ def test_undo_false_scene_cut_restores_music_and_marks_journal(system, clock):
     assert c.undo_scene_cut().blocked_by == "nothing_to_undo"  # второй раз — нечего
     c.new_scene(source="manual")  # ручная «Новая сцена» не отменяется
     assert not c.snapshot()["can_undo_cut"]
+
+
+def test_effects_off_switch_blocks_ai_and_keeps_buttons(system, clock):
+    """«Эффекты AI: выкл» — ни подсказок, ни взведения, ни срабатывания; кнопки работают."""
+    c = system[0](clean=True)
+    c.set_mode("camera_shutter", "AUTO")
+    assert arm_ai(c).blocked_by is None
+    c.set_effects_auto(False)
+    assert c.state.armed is None and c.snapshot()["effects_auto"] is False
+    assert arm_ai(c).blocked_by == "effects_off"
+    d = c.ai_effect("doorbell", scene_id=c.state.scene_id, connection_id=c.state.connection_id,
+                    t_input_ref=clock.now())
+    assert d.blocked_by == "effects_off" and not c.state.suggestions
+    assert c.manual_play("doorbell").result == "played"
+    c.set_effects_auto(True)
+    assert arm_ai(c).blocked_by is None

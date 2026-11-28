@@ -7,8 +7,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-import shutil
-import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable
@@ -151,10 +149,11 @@ def choose(registry, sounds_dir: Path, choice: str) -> str:
     src = sounds_dir / "variants" / sound.strip() / f"{n.strip()}.mp3"
     if not src.exists():
         raise FileNotFoundError(f"нет варианта {src}")
-    dst = sounds_dir / target_file(registry, sound.strip())
-    dst.parent.mkdir(parents=True, exist_ok=True)
-    if dst.suffix == ".mp3":
-        shutil.copy(src, dst)
-    else:
-        subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(src), str(dst)], check=True)
+    from .importsounds import convert  # та же обрезка тишины и громкость, что у import-sounds
+
+    sid = sound.strip()
+    dst = sounds_dir / target_file(registry, sid)
+    channel = (registry.effects[sid].channel if sid in registry.effects
+               else registry.music_states[sid].channel if sid in registry.music_states else "sfx")
+    convert(src, dst, channel)
     return str(dst.relative_to(sounds_dir))

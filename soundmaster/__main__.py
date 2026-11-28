@@ -15,7 +15,6 @@ from __future__ import annotations
 
 import argparse
 import os
-import subprocess
 import sys
 import webbrowser
 from pathlib import Path
@@ -258,7 +257,7 @@ def main(argv: list[str] | None = None) -> int:
             for c in args.choose:
                 try:
                     print(f"{c} → sounds/{sfx_make.choose(registry, registry.sounds_dir, c)}")
-                except (FileNotFoundError, subprocess.CalledProcessError) as e:
+                except (FileNotFoundError, RuntimeError) as e:
                     print(f"Ошибка: {e}")
                     return 1
             return 0
