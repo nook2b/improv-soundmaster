@@ -24,7 +24,10 @@ import webbrowser
 from pathlib import Path
 
 LABELS = ("cut", "cut_other", "no", "unsure")
-SERVICE = ("labels.json", "manual.json", "tracks.json", "ignore.json")
+SERVICE = ("labels.json", "manual.json", "tracks.json", "ignore.json", "kinds.json")
+# kinds.json — вид монтажа или «не монтажа» по моменту записи: {id видео: {"секунда": вид}}; виды — KINDS
+# (тег-аут — та же сцена, музыка не меняется: смена сцены на нём — ошибка; docs/scene-cast-plan.md)
+KINDS = ("pass", "self_cut", "swap", "tag_out", "return", "blackout", "stage_entry", "walk_by", "movement")
 
 
 def load_ignore(data_dir: Path) -> dict[str, list[list[float]]]:
