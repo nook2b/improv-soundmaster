@@ -156,9 +156,18 @@ class BrainScheduler:
             else:
                 lines.append(f"ЗАПРЕЩЕНО в этой сцене: instrument {prev.instrument} "
                              "(так звучала прошлая сцена) — возьми другой инструмент.")
+        catalog = c.music.pool_catalog() if c.registry.vocabulary is not None and c.music.from_pool else {}
+        if catalog:
+            # генератор не работает — играют записи: модель выбирает из того, что есть (иначе одна и та же
+            # мелодия: 2026-11-26 модель 12 раз просила фортепиано, а в нейтральном пуле оно одно)
+            lines.append("МУЗЫКА ИЗ ЗАПИСЕЙ (генератор не работает): выбирай genre и instrument только из этого "
+                         "списка, mood — какой указан у мелодии:")
+            for genre, styles in catalog.items():
+                lines.append(f"  {genre}: " + ", ".join(f"{st.instrument} ({st.mood})" for st in styles))
         used = [MusicStyle.parse(sid).instrument for scene, sid in c.music_history if scene != c.state.scene_id]
         if used and c.registry.vocabulary is not None and c.registry.vocabulary.solo:
-            fresh = [i for i in c.registry.vocabulary.instruments if i not in used]
+            have = {st.instrument for styles in catalog.values() for st in styles}
+            fresh = [i for i in c.registry.vocabulary.instruments if i not in used and (not have or i in have)]
             lines.append("Давно не звучали (предпочти их): " + ", ".join(fresh[:8]) + ".")
         if c.state.armed:
             lines.append(f"Взведено: {c.state.armed.effect}.")

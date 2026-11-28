@@ -188,6 +188,15 @@ class MusicDirector:
                 out.append(replace(t, file=str(Path(t.file).with_suffix(".mp3"))))
         return out
 
+    @property
+    def from_pool(self) -> bool:
+        """Музыка сейчас пойдёт из записанного пула, а не из генератора (--music pool, нет ключа или сети)."""
+        return not (self.use_generator and self.generator is not None and self.generator.healthy)
+
+    def pool_catalog(self) -> dict[str, list[MusicStyle]]:
+        """Что реально есть в пуле (файлы на месте): жанр → стили мелодий. Для модели: выбирать из имеющегося."""
+        return {g: [t.style for t in tracks] for g in self.registry.pool if (tracks := self.pool_tracks(g))}
+
     def pool_state(self, t: PoolTrack, of: int) -> MusicState:
         v = self.registry.vocabulary
         assert v is not None

@@ -265,3 +265,29 @@ def test_prompt_frame_is_only_for_pantomime():
     for word in ("стенах, картинах", "одежде, поле", "по РЕПЛИКАМ"):
         assert word in SYSTEM_PROMPT
     assert "место, персонажи, жанр. Пиши" not in SYSTEM_PROMPT  # старая формулировка заметки
+
+
+def test_context_lists_pool_when_generator_is_off(system, clock, tmp_path):
+    """Генератора нет (--music pool) — модель видит, что реально есть в пуле, и выбирает из этого
+    (2026-11-26: модель 12 раз просила фортепиано, а в нейтральном пуле оно одно)."""
+    from soundmaster.brain.providers import FakeBrain
+
+    make, engine, mixer, journal = system
+    c = make()
+    reg = c.registry
+    reg.sounds_dir = tmp_path
+    for t in reg.pool["noir"][:2] + reg.pool["underscore"][:3]:
+        (tmp_path / t.file).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / t.file).with_suffix(".mp3").write_bytes(b"")  # файлы из архива прослушки — .mp3
+    brain = FakeBrain(reg, rules=[])
+    s = BrainScheduler(brain, c, journal, clock, SchedulerConfig(min_interval=0))
+    ctx, _ = s.build_context()
+    assert "МУЗЫКА ИЗ ЗАПИСЕЙ" in ctx
+    line = next(x for x in ctx.splitlines() if x.strip().startswith("noir:"))
+    assert all(f"{t.style.instrument} ({t.style.mood})" in line for t in reg.pool["noir"][:2])
+    assert not any(x.strip().startswith("folk:") for x in ctx.splitlines())  # жанра без файлов нет в списке
+
+    class Gen:
+        healthy = True
+    c.music.generator, c.music.use_generator = Gen(), True  # генератор работает — список не нужен
+    assert "МУЗЫКА ИЗ ЗАПИСЕЙ" not in s.build_context()[0]
