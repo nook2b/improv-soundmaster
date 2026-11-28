@@ -7,6 +7,7 @@ ffmpeg на Mac: `brew install ffmpeg`. Кадры приходят как RGB-�
 from __future__ import annotations
 
 import json
+import re
 import shutil
 import subprocess
 import sys
@@ -14,7 +15,7 @@ import threading
 from collections import deque
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Iterator
+from typing import Any, Iterator
 
 import numpy as np
 
@@ -173,6 +174,51 @@ def list_cameras() -> str:
     return subprocess.run(cmd, capture_output=True, text=True).stderr
 
 
+_MODE_RE = re.compile(r"\s(\d+)x(\d+)@\[([\d.]+)\s+([\d.]+)\]fps")
+
+
+def pick_camera_mode(lines: list[str], size: str, fps: int) -> tuple[str, Any] | None:
+    """Если камера отказала в размере/частоте кадров (macOS avfoundation печатает «Supported modes»),
+    выбрать поддерживаемый режим: тот же размер (иначе ближайший), частота ≤ нужной + 1 — самая высокая,
+    записанная ровно так, как её назвала камера (30.000030)."""
+    modes = []
+    for ln in lines:
+        m = _MODE_RE.search(ln)
+        if m:
+            modes.append((int(m.group(1)), int(m.group(2)), m.group(3), m.group(4)))
+    if not modes:
+        return None
+    try:
+        want_w, want_h = (int(v) for v in size.lower().split("x"))
+    except ValueError:
+        want_w, want_h = 1280, 720
+
+    def rate(m):  # (частота как её назвала камера, насколько она мимо нужной)
+        lo, hi = float(m[2]), float(m[3])
+        if lo <= fps <= hi + 0.01:
+            return (m[3] if hi - fps < 1 else str(fps)), 0.0
+        return (m[3], fps - hi) if hi < fps else (m[2], lo - fps)
+
+    best = min(modes, key=lambda m: (abs(m[0] * m[1] - want_w * want_h), rate(m)[1]))
+    return f"{best[0]}x{best[1]}", rate(best)[0]
+
+
+def camera_hint(lines: list[str], camera: str) -> str:
+    """Понятная причина по сообщениям ffmpeg."""
+    text = " ".join(lines).lower()
+    if "not authorized" in text or "permission" in text or "access" in text and "denied" in text:
+        return ("нет доступа к камере: Системные настройки → Конфиденциальность и безопасность → Камера → "
+                "включить Терминал, затем перезапустить")
+    if "not found" in text or "could not find" in text or "no such" in text or "i/o error" in text:
+        return f"камера «{camera}» не найдена — выберите её на пульте («Запуск и устройства»)"
+    if "busy" in text or "in use" in text:
+        return "камеру занимает другая программа (Zoom, FaceTime, Photo Booth…) — закройте её"
+    if not lines:
+        return ("ffmpeg молча завершился — на Mac так бывает без разрешения на камеру: Системные настройки → "
+                "Конфиденциальность и безопасность → Камера → Терминал")
+    return ""
+
+
 class CameraReader:
     """Живая камера через ffmpeg (macOS, Windows, Linux). Для каждого кадра вызывает on_frame.
 
@@ -204,9 +250,13 @@ class CameraReader:
         self._err_thread: threading.Thread | None = None
         # Последние строки stderr: читаются постоянно, иначе труба переполняется (DirectShow
         # пишет о пропущенных кадрах) и ffmpeg встаёт.
-        self._stderr_tail: deque[str] = deque(maxlen=50)
+        self._stderr_tail: deque[str] = deque(maxlen=300)  # с запасом: список режимов камеры длинный
+        self._stopping = False
 
     def start(self) -> None:
+        self._spawn()
+
+    def _spawn(self) -> None:
         cmd = [ffmpeg_bin(), "-v", "error", *camera_input_args(self.camera, self.capture_size, self.capture_fps),
                *_frame_args(self.fps, self.width * ZOOM_RES, self.height * ZOOM_RES)]
         if self.record is not None:
@@ -214,12 +264,14 @@ class CameraReader:
             cmd += ["-map", "0:v", "-vf", f"fps={max(10.0, self.fps)},scale=-2:720", "-c:v", "libx264",
                     "-preset", "ultrafast", "-crf", "26", "-pix_fmt", "yuv420p", "-y", str(self.record)]
             self.t_record_start = self.clock.now()
+        self._stderr_tail.clear()
         self._proc = subprocess.Popen(cmd, stdin=subprocess.PIPE if self.record else None,
                                       stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         self._err_thread = threading.Thread(target=self._drain_stderr, name="camera-stderr", daemon=True)
         self._err_thread.start()
-        self._thread = threading.Thread(target=self._run, name="camera", daemon=True)
-        self._thread.start()
+        if self._thread is None:
+            self._thread = threading.Thread(target=self._run, name="camera", daemon=True)
+            self._thread.start()
 
     def _drain_stderr(self) -> None:
         assert self._proc and self._proc.stderr
@@ -227,17 +279,31 @@ class CameraReader:
             self._stderr_tail.append(line.decode(errors="replace").rstrip())
 
     def _run(self) -> None:
-        assert self._proc and self._proc.stdout
         W, H = self.width * ZOOM_RES, self.height * ZOOM_RES
         size = W * H * 3
+        frames = 0
+        retried = False
         while True:
+            assert self._proc and self._proc.stdout
             raw = self._proc.stdout.read(size)
             if len(raw) < size:
                 if self._err_thread:
                     self._err_thread.join(timeout=1.0)  # дочитать последние строки ffmpeg
-                err = " | ".join(list(self._stderr_tail)[-5:])
-                self.error = f"камера остановилась: {err.strip()[:300]}"
+                lines = list(self._stderr_tail)
+                if frames == 0 and not retried and not self._stopping:
+                    # macOS: камера принимает только свои режимы (Brio — «30.000030», не «30») → берём из списка
+                    mode = pick_camera_mode(lines, self.capture_size, self.capture_fps)
+                    if mode and (mode[0], mode[1]) != (self.capture_size, self.capture_fps):
+                        self.capture_size, self.capture_fps = mode
+                        retried = True
+                        self._proc.wait()
+                        self._spawn()
+                        continue
+                hint = camera_hint(lines, self.camera)
+                err = " | ".join(ln for ln in lines if not _MODE_RE.search(ln))[-300:] or " | ".join(lines[-5:])
+                self.error = f"камера остановилась: {hint + ' — ' if hint else ''}{err.strip()[:300]}"
                 return
+            frames += 1
             try:
                 full = np.frombuffer(raw, np.uint8).reshape(H, W, 3)
                 view = crop_zoom(full, self.width, self.height, self.zoom, *self.center)
@@ -255,6 +321,7 @@ class CameraReader:
         self.center = (min(1.0, max(0.0, float(cx))), min(1.0, max(0.0, float(cy))))
 
     def stop(self) -> None:
+        self._stopping = True
         if self._proc:
             if self.record is not None and self._proc.poll() is None and self._proc.stdin:
                 try:  # «q» — ffmpeg сам закроет файл записи

@@ -133,6 +133,7 @@
       <h2>Камера · «монтаж»<span class="grow"></span>
         <select id="cutMode" title="Как камера меняет сцену"><option value="AUTO">сам меняет сцену</option><option value="SUGGEST">только подсказывает</option><option value="OFF">выключен</option></select></h2>
       <img id="cam" alt="кадр камеры">
+      <div id="camErr" class="help" style="display:none;color:#ff8a80;font-weight:600"></div>
       <div id="camNote" class="help">Рамки — люди: зелёная — на сцене, серая — за кулисами, синяя — зритель; жёлтая — чей проход оценивается.</div>
       <div class="view">
         <label>Приближение <input type="range" id="vZoom" min="1" max="2.5" step="0.05"><span id="vZoomV">1.0×</span></label>
@@ -391,6 +392,8 @@ function render(s) {
   $("camPill").textContent = !L.camera ? "Камера выкл" : L.camera_error ? "Камера: сбой" : (L.scene_cut_detector === "pixel" ? "Камера · пиксели" : "Камера");
   $("camPill").className = "pill " + (!L.camera ? "" : L.camera_error || L.scene_cut_error ? "bad" : "ok");
   $("camPill").title = L.camera_error || L.scene_cut_error || "";
+  $("camErr").textContent = L.camera_error || "";
+  $("camErr").style.display = L.camera_error ? "" : "none";
   const V = L.camera_view;
   if (V && !viewDragging) { $("vZoom").value = V.zoom; $("vX").value = V.center[0]; $("vY").value = V.center[1]; $("vZoomV").textContent = Number(V.zoom).toFixed(2) + "×"; }
   if (L.camera) {
