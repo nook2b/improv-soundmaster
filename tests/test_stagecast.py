@@ -407,3 +407,70 @@ def test_detector_sends_crops_to_reid_and_cast_gets_looks():
     det.push(3.0, full[::2, ::2], full)  # описания применяются на следующем кадре
     assert cast.reid_on and all(p.emb is not None for p in cast.people.values())
     assert sizes and sizes[0][0] == int(round(0.9 * 720)) - int(round(0.35 * 720))  # вырезка из полного кадра 720
+
+
+# ---- пол сцены: перспектива ------------------------------------------------------------------
+ROOM = StageBounds.from_dict({"floor": [[0.15, 0.92], [0.85, 0.92], [0.72, 0.62], [0.28, 0.62]]})  # как зал 26.11
+
+
+def test_floor_projection_corners_and_depth():
+    assert ROOM.floor_uv(0.15, 0.92) == pytest.approx((0, 0), abs=1e-6)
+    assert ROOM.floor_uv(0.72, 0.62) == pytest.approx((1, 1), abs=1e-6)
+    u, v = ROOM.floor_uv(0.5, 0.75)
+    assert 0.4 < u < 0.6 and 0 < v < 1
+
+
+def test_floor_places_wings_along_walls_and_audience_in_front():
+    cfg = StageCastConfig()
+
+    def at(x, y):
+        return place_of((x - 0.03, y - 0.3, x + 0.03, y), None, (1, .5, .5), ROOM, cfg)[0]
+    assert at(0.5, 0.64) == "stage"  # в глубине, у задника
+    assert at(0.3, 0.88) == "stage"  # у рампы слева
+    assert at(0.2, 0.72) == "wings"  # вдоль левой стены в глубине: на кадре x тот же, что у сцены у рампы
+    assert at(0.8, 0.70) == "wings"  # вдоль правой стены
+    assert at(0.5, 0.97) == "audience"  # ближе переднего края
+
+
+def test_floor_validation():
+    with pytest.raises(ValueError, match="углы по порядку"):
+        StageBounds.from_dict({"floor": [[0.85, 0.92], [0.15, 0.92], [0.72, 0.62], [0.28, 0.62]]})
+    with pytest.raises(ValueError, match="4 угла"):
+        StageBounds.from_dict({"floor": [[0.1, 0.9], [0.9, 0.9], [0.5, 0.6]]})
+    assert StageBounds.from_dict(ROOM.to_dict()) == ROOM and StageBounds.from_dict({"floor": None}).floor is None
+
+
+def test_floor_glue_is_by_stage_distance():
+    """В глубине сцены люди на кадре ближе друг к другу: склейка разрыва — по полу, а не по пикселям."""
+    cast = StageCast(StageCastConfig(), ROOM)
+    far = {1: (0.47, 0.40, 0.49, 0.64)}  # человек у задника
+    for i in range(10):
+        cast.push(i / FPS, far)
+    cast.push(2.6, {})  # пропал
+    # новый трек у задника в 0,08 ширины кадра — по полу это ~25% ширины сцены: другой человек
+    cast.push(2.8, {7: (0.55, 0.40, 0.57, 0.64)})
+    assert cast.by_track[7] != cast.by_track[1]
+
+
+def test_camera_view_draws_floor_quad():
+    import struct
+    import zlib
+
+    from soundmaster.panel.camview import FRONT, LINE, camera_view
+
+    class Det:
+        log = [(0.0, {})]
+        passes = type("P", (), {"pending": []})()
+        view = staticmethod(lambda: (1.0, 0.5, 0.5))
+        cast = StageCast(StageCastConfig(), ROOM)
+
+    class Lis:
+        last_frame = (0.0, np.zeros((90, 160, 3), np.uint8))
+        scenecut = Det()
+
+    data = camera_view(Lis())
+    idat = data[data.index(b"IDAT") + 4:data.index(b"IEND") - 8]
+    w, h = struct.unpack(">II", data[16:24])
+    img = np.frombuffer(zlib.decompress(idat), np.uint8).reshape(h, w * 3 + 1)[:, 1:].reshape(h, w, 3)
+    assert tuple(img[int(0.92 * 90), int(0.5 * 160)]) == FRONT  # передний край пола
+    assert tuple(img[int(0.62 * 90), int(0.5 * 160)]) == LINE  # задний край

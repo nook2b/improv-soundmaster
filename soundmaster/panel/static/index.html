@@ -142,7 +142,7 @@
         <div class="stagehead"><b>Граница сцены</b><span class="grow"></span>
           <select id="castMode" title="Смена сцены по составу актёров"><option value="AUTO">состав меняет сцену</option><option value="SUGGEST">только подсказывает</option><option value="OFF">выключен</option></select></div>
         <div id="castNote" class="help"></div>
-        <div class="view">
+        <div class="view" id="boundsSliders">
           <label>Левые кулисы, вверху <input type="range" id="bLt" min="0" max="0.6" step="0.005"></label>
           <label>Левые кулисы, внизу <input type="range" id="bLb" min="0" max="0.6" step="0.005"></label>
           <label>Правые кулисы, вверху <input type="range" id="bRt" min="0.4" max="1" step="0.005"></label>
@@ -151,6 +151,9 @@
           <label>Край сцены, справа <input type="range" id="bFr" min="0.4" max="1" step="0.005"></label>
           <button id="bReset" class="small">Весь кадр</button>
         </div>
+        <div class="stagehead"><button id="floorBtn" class="small">Отметить пол сцены (4 клика по кадру)</button>
+          <button id="floorClear" class="small" hidden>Убрать пол</button><span class="grow"></span></div>
+        <div id="floorNote" class="help">Лучше всего — пол сцены: программа поймёт перспективу. Кликните по кадру 4 угла пола: передний левый, передний правый, задний правый, задний левый. Тогда сбоку от пола (вдоль стен) — кулисы, ближе переднего края — зрители, а ползунки линий не нужны.</div>
         <div class="help">Оранжевые линии — кулисы: кто за ними, тот не на сцене (серая рамка). Голубая — передний край сцены: ступни ниже — зритель (синяя); край в самом низу — не задан. Зелёная рамка — на сцене. Настройка запоминается; на новой площадке — выставить заново.</div>
       </div>
     </section>
@@ -394,6 +397,7 @@ function render(s) {
   if (document.activeElement !== $("castMode") && s.scene_cast_mode) $("castMode").value = s.scene_cast_mode;
   const SB = L.stage_bounds, SC = L.scene_cast;
   $("stageBox").style.display = L.camera && SC ? "" : "none";
+  if (SB) { $("floorClear").hidden = !SB.floor; $("boundsSliders").hidden = !!SB.floor; }
   if (SB && !boundsDragging) {
     $("bLt").value = SB.left[0]; $("bLb").value = SB.left[1]; $("bRt").value = SB.right[0]; $("bRb").value = SB.right[1];
     $("bFl").value = SB.front ? SB.front[0] : 1; $("bFr").value = SB.front ? SB.front[1] : 1;
@@ -459,6 +463,25 @@ for (const id of ["bLt", "bLb", "bRt", "bRb", "bFl", "bFr"]) {
 }
 $("bReset").onclick = () => { for (const [id, v] of [["bLt", 0], ["bLb", 0], ["bRt", 1], ["bRb", 1], ["bFl", 1], ["bFr", 1]]) $(id).value = v; sendBounds(); };
 $("castMode").onchange = (e) => send({ cmd: "scene_cast_mode", mode: e.target.value });
+// пол сцены: 4 клика по кадру (кадр приближенный — переводим в доли всего кадра, как crop_zoom)
+const CORNERS = ["передний левый", "передний правый", "задний правый", "задний левый"];
+let floorPick = null;
+function boundsNow() { return { left: [+$("bLt").value, +$("bLb").value], right: [+$("bRt").value, +$("bRb").value], front: [+$("bFl").value, +$("bFr").value] }; }
+$("floorBtn").onclick = () => { floorPick = []; $("cam").style.cursor = "crosshair"; viewDragging = true;
+  $("floorNote").textContent = "Кликните угол 1 из 4: " + CORNERS[0] + " (Esc — отмена)"; };
+$("floorClear").onclick = () => send({ cmd: "stage_bounds", ...boundsNow(), floor: null });
+addEventListener("keydown", (e) => { if (e.key === "Escape" && floorPick) { floorPick = null; $("cam").style.cursor = ""; viewDragging = false; $("floorNote").textContent = "Отменено."; } });
+$("cam").addEventListener("click", (e) => {
+  if (!floorPick) return;
+  const r = $("cam").getBoundingClientRect(), V = (state && state.listen && state.listen.camera_view) || { zoom: 1, center: [0.5, 0.5] };
+  const s = 1 / Math.max(1, V.zoom), clamp = (a, lo, hi) => Math.min(hi, Math.max(lo, a));
+  const x0 = clamp(V.center[0] - s / 2, 0, 1 - s), y0 = clamp(V.center[1] - s / 2, 0, 1 - s);
+  floorPick.push([+(x0 + (e.clientX - r.left) / r.width * s).toFixed(4), +(y0 + (e.clientY - r.top) / r.height * s).toFixed(4)]);
+  if (floorPick.length < 4) { $("floorNote").textContent = `Кликните угол ${floorPick.length + 1} из 4: ${CORNERS[floorPick.length]} (Esc — отмена)`; return; }
+  send({ cmd: "stage_bounds", ...boundsNow(), floor: floorPick });
+  floorPick = null; $("cam").style.cursor = ""; viewDragging = false;
+  $("floorNote").textContent = "Пол сцены отмечен: на кадре — четырёхугольник, голубой край — передний. Не так — отметьте заново.";
+});
 // окно камеры: кадр раз в секунду (только когда камера включена)
 setInterval(() => { if ($("camBox").style.display !== "none" && (viewDragging || Date.now() % 1000 < 260)) $("cam").src = "/camera.png?t=" + Date.now(); }, 250);
 $("modeBtn").onclick = () => send({ cmd: "automation", enabled: !(state && state.automation) });

@@ -59,12 +59,18 @@ def full_to_view(x: float, y: float, view: View) -> tuple[float, float]:
 
 @dataclass
 class StageBounds:
-    """Граница сцены в долях всего кадра. Боковые линии — от верха до низа кадра (могут быть наклонными:
-    перспектива, широкий объектив); передний край — от левого края до правого, по желанию."""
+    """Граница сцены в долях всего кадра.
+
+    Лучше всего — пол сцены (floor): 4 угла на кадре — передний левый, передний правый, задний правый, задний
+    левый. По ним программа понимает перспективу: место ступней переводится в «ширину и глубину» сцены
+    (проекция пола), и внутри четырёхугольника — сцена, сбоку — кулисы (полосы вдоль стен), ближе переднего
+    края — зрители. Без пола — запасной вариант: боковые линии от верха до низа кадра (могут быть
+    наклонными) и передний край по желанию."""
 
     left: tuple[float, float] = (0.0, 0.0)  # x левой линии кулис: вверху и внизу кадра
     right: tuple[float, float] = (1.0, 1.0)  # x правой линии
     front: tuple[float, float] | None = None  # y переднего края сцены: слева и справа; ступни ниже — зритель
+    floor: tuple[tuple[float, float], ...] | None = None  # 4 угла пола сцены (см. выше)
 
     @classmethod
     def from_dict(cls, d: dict | None) -> "StageBounds":
@@ -82,10 +88,50 @@ class StageBounds:
             front = None  # край на самом низу кадра — то же, что «не задан»
         if min(right) - max(left) < 0.05:
             raise ValueError("граница сцены: правая линия должна быть правее левой")
-        return cls(left, right, front)
+        floor = None
+        if d.get("floor"):
+            pts = [(float(_clamp(x)), float(_clamp(y))) for x, y in d["floor"]]
+            if len(pts) != 4:
+                raise ValueError("пол сцены: нужно 4 угла — передний левый, передний правый, задний правый, задний левый")
+            fl, fr, br, bl = pts
+            if not (fr[0] > fl[0] and br[0] > bl[0] and (fl[1] + fr[1]) / 2 > (bl[1] + br[1]) / 2):
+                raise ValueError("пол сцены: углы по порядку — передний левый, передний правый, задний правый, "
+                                 "задний левый (передний край ниже заднего на кадре)")
+            if abs(_area(pts)) < 0.005:
+                raise ValueError("пол сцены: углы слишком близко друг к другу")
+            floor = tuple(pts)
+        return cls(left, right, front, floor)
 
     def to_dict(self) -> dict:
-        return {k: (list(v) if v is not None else None) for k, v in asdict(self).items()}
+        d = {k: (list(v) if v is not None else None) for k, v in asdict(self).items()}
+        d["floor"] = [list(p) for p in self.floor] if self.floor else None
+        return d
+
+    def floor_uv(self, x: float, y: float) -> tuple[float, float] | None:
+        """Место на кадре → (поперёк сцены 0…1 слева направо, в глубину 0…1 от переднего края к заднему).
+        Без пола или за линией горизонта — None."""
+        if self.floor is None:
+            return None
+        h = _floor_h(self.floor)
+        u, v, w = h @ np.array([x, y, 1.0])
+        if w <= 1e-9:
+            return None
+        return float(u / w), float(v / w)
+
+    def inside_mask(self, X: np.ndarray, Y: np.ndarray) -> np.ndarray:
+        """Какие точки (доли всего кадра) внутри сцены — для яркости сцены."""
+        if self.floor is not None:
+            h = _floor_h(self.floor)
+            u = h[0, 0] * X + h[0, 1] * Y + h[0, 2]
+            v = h[1, 0] * X + h[1, 1] * Y + h[1, 2]
+            w = h[2, 0] * X + h[2, 1] * Y + h[2, 2]
+            with np.errstate(divide="ignore", invalid="ignore"):
+                u, v = u / w, v / w
+            return (w > 0) & (u >= 0) & (u <= 1) & (v >= 0) & (v <= 1)
+        m = (X >= self.left[0] + (self.left[1] - self.left[0]) * Y) & (X <= self.right[0] + (self.right[1] - self.right[0]) * Y)
+        if self.front is not None:
+            m &= Y <= self.front[0] + (self.front[1] - self.front[0]) * X
+        return m
 
     def x_left(self, y: float) -> float:
         return self.left[0] + (self.left[1] - self.left[0]) * y
@@ -107,6 +153,7 @@ class StageCastConfig:
     empty: float = 1.0  # никого на сцене столько — сцена опустела (приглушить)
     glue: float = 2.0  # новый трек в пределах стольких секунд рядом с местом пропавшего — тот же человек
     glue_dist: float = 0.12  # «рядом» — доля ширины кадра
+    glue_floor: float = 0.15  # то же, если задан пол сцены: доля ширины сцены (одинаково у рампы и в глубине)
     adopt_after: float = 4.0  # новичок свой, если через столько секунд после выхода кто-то из прежних ещё на сцене
     pause: float = 10.0  # после любой смены сцены: не менять сцену и не приглушать, только набирать состав
     full_swap: str = "cut"  # cut — компания сменилась целиком без пустой сцены → новая сцена | off
@@ -182,6 +229,16 @@ def place_of(view_box: Box, pose: list[float] | None, view: View, bounds: StageB
              cfg: StageCastConfig) -> tuple[str, float, float]:
     """Где человек: stage | wings | audience, и где его ступни (доли всего кадра)."""
     x, y, ankles = feet(view_box, pose, view)
+    if bounds.floor is not None:  # проекция пола: ширина и глубина сцены
+        uv = bounds.floor_uv(x, y)
+        if uv is None:
+            return "wings", x, y
+        u, v = uv
+        if v < -0.03:
+            return "audience", x, y  # ближе переднего края
+        if u < 0.0 or u > 1.0 or v > 1.05:
+            return "wings", x, y  # сбоку от пола сцены (вдоль стен) или за задним краем
+        return "stage", x, y
     if bounds.front is not None:
         if y > bounds.y_front(x) + 0.01:
             return "audience", x, y
@@ -206,17 +263,13 @@ class StageBrightness:
     def __call__(self, rgb: np.ndarray, bounds: StageBounds, view: View) -> float:
         small = rgb[:: self.STEP, :: self.STEP]
         h, w = small.shape[:2]
-        key = (h, w, tuple(bounds.left), tuple(bounds.right), bounds.front, tuple(view))
+        key = (h, w, tuple(bounds.left), tuple(bounds.right), bounds.front, bounds.floor, tuple(view))
         if key != self._key:
             x0, y0, s = view_origin(view)
             ys = y0 + (np.arange(h) + 0.5) / h * s
             xs = x0 + (np.arange(w) + 0.5) / w * s
             X, Y = np.meshgrid(xs, ys)
-            m = (X >= bounds.x_left(0) + (bounds.left[1] - bounds.left[0]) * Y) & \
-                (X <= bounds.x_right(0) + (bounds.right[1] - bounds.right[0]) * Y)
-            if bounds.front is not None:
-                m &= Y <= bounds.front[0] + (bounds.front[1] - bounds.front[0]) * X
-            self._key, self._mask = key, m
+            self._key, self._mask = key, bounds.inside_mask(X, Y)
         lum = small[..., 0] * 0.299 + small[..., 1] * 0.587 + small[..., 2] * 0.114
         m = self._mask
         return float(lum[m].mean()) if m is not None and m.any() else float(lum.mean())
@@ -362,10 +415,16 @@ class StageCast:
         """Новый трек рядом с местом, где недавно пропал человек, — тот же человек (FastTracker забывает
         трек через 1 с и выдаёт новый номер; его max_age не трогаем — от него зависят признаки прохода)."""
         best, best_d = None, self.cfg.glue_dist
+        here = self.bounds.floor_uv(x, y)
         for p in self.people.values():
             if p.pid in taken or p.t_seen >= t or t - p.t_seen > self.cfg.glue:
                 continue
-            d = abs(p.x - x) + 0.5 * abs(p.y - y)
+            there = self.bounds.floor_uv(p.x, p.y) if here is not None else None
+            if here is not None and there is not None:
+                # по полу сцены: «рядом» одинаково и у рампы, и в глубине (на кадре дальние люди мельче)
+                d = float(np.hypot(here[0] - there[0], here[1] - there[1])) * self.cfg.glue_dist / self.cfg.glue_floor
+            else:
+                d = abs(p.x - x) + 0.5 * abs(p.y - y)
             if d <= best_d:
                 best, best_d = p.pid, d
         return best
@@ -583,3 +642,29 @@ class StageCast:
 
 def _unit(v: np.ndarray) -> np.ndarray:
     return v / (float(np.linalg.norm(v)) + 1e-9)
+
+
+def _area(pts) -> float:
+    return 0.5 * sum(pts[i][0] * pts[(i + 1) % len(pts)][1] - pts[(i + 1) % len(pts)][0] * pts[i][1]
+                     for i in range(len(pts)))
+
+
+_H_CACHE: dict = {}
+
+
+def _floor_h(floor) -> np.ndarray:
+    """Проекция кадр → пол сцены: углы (передний левый, передний правый, задний правый, задний левый) →
+    (0,0), (1,0), (1,1), (0,1)."""
+    h = _H_CACHE.get(floor)
+    if h is None:
+        dst = [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)]
+        a, b = [], []
+        for (x, y), (u, v) in zip(floor, dst):
+            a.append([x, y, 1, 0, 0, 0, -u * x, -u * y]); b.append(u)
+            a.append([0, 0, 0, x, y, 1, -v * x, -v * y]); b.append(v)
+        h = np.append(np.linalg.solve(np.array(a), np.array(b)), 1.0).reshape(3, 3)
+        cx, cy = sum(p[0] for p in floor) / 4, sum(p[1] for p in floor) / 4
+        if (h @ np.array([cx, cy, 1.0]))[2] < 0:
+            h = -h  # знак проекции произвольный: «перед горизонтом» (w > 0) — там, где сам пол
+        _H_CACHE[floor] = h
+    return h
