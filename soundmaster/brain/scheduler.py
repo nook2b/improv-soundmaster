@@ -138,13 +138,37 @@ class BrainScheduler:
             sid = st.id.removeprefix("style:")
             active = c.music.active.get(ch)
             if ch == "music" and active is not None and active.owner == "system":
-                lines.append(f"{title}: переходная после «монтажа» ({st.label}) — замени, как только поймёшь сцену.")
+                lines.append(f"{title}: переходная ({st.label}) — замени, как только поймёшь сцену.")
                 continue
             since = f", выбрана {int(now - c.music_t_set)} с назад" if ch == "music" and c.music_t_set else ""
             lines.append(f"{title}: {st.label} [{sid}]{since}.")
         past = [sid for scene, sid in c.music_history if scene != c.state.scene_id][-3:]
         if past:
             lines.append("Музыка прошлых сцен (не повторяй без причины): " + "; ".join(past) + ".")
+        kept = c.scene_instrument()
+        if kept is not None:
+            lines.append(f"Состав в этой сцене закреплён: instrument {kept} — до следующей сцены не меняется.")
+        prev = c.prev_scene_music()
+        if prev:
+            if prev.instrument == "auto":
+                lines.append(f"ЗАПРЕЩЕНО в этой сцене: genre {prev.genre} с instrument auto "
+                             "(так звучала прошлая сцена) — возьми другой жанр или другой состав.")
+            else:
+                lines.append(f"ЗАПРЕЩЕНО в этой сцене: instrument {prev.instrument} "
+                             "(так звучала прошлая сцена) — возьми другой инструмент.")
+        catalog = c.music.pool_catalog() if c.registry.vocabulary is not None and c.music.from_pool else {}
+        if catalog:
+            # генератор не работает — играют записи: модель выбирает из того, что есть (иначе одна и та же
+            # мелодия: 2026-11-26 модель 12 раз просила фортепиано, а в нейтральном пуле оно одно)
+            lines.append("МУЗЫКА ИЗ ЗАПИСЕЙ (генератор не работает): выбирай genre и instrument только из этого "
+                         "списка, mood — какой указан у мелодии:")
+            for genre, styles in catalog.items():
+                lines.append(f"  {genre}: " + ", ".join(f"{st.instrument} ({st.mood})" for st in styles))
+        used = [MusicStyle.parse(sid).instrument for scene, sid in c.music_history if scene != c.state.scene_id]
+        if used and c.registry.vocabulary is not None and c.registry.vocabulary.solo:
+            have = {st.instrument for styles in catalog.values() for st in styles}
+            fresh = [i for i in c.registry.vocabulary.instruments if i not in used and (not have or i in have)]
+            lines.append("Давно не звучали (предпочти их): " + ", ".join(fresh[:8]) + ".")
         if c.state.armed:
             lines.append(f"Взведено: {c.state.armed.effect}.")
         recent = [p for p in c.played if now - p.t < 60]
@@ -196,6 +220,7 @@ class BrainScheduler:
         self.latencies.append(res.latency)
         if res.error:
             self.errors += 1
+            self.last_error = str(res.error)[:200]  # на пульт: почему модель не отвечает
         self.journal.write("brain_response", request_id=rid, latency=round(res.latency, 3), actions=res.actions,
                            error=res.error, cost=round(res.cost, 6), cost_total=round(self.cost, 4),
                            input_tokens=res.usage.input_tokens, cached_tokens=res.usage.cached_tokens,
@@ -244,5 +269,6 @@ class BrainScheduler:
             "provider": self.brain.name, "model": self.brain.model, "requests": self.requests,
             "errors": self.errors, "cost": round(self.cost, 4), "budget": self.cfg.budget_usd,
             "stopped_by_budget": self.stopped_by_budget, "enabled": self.enabled, "note": self.note,
+            "last_error": getattr(self, "last_error", None),
             "latency_p50": round(lat[len(lat) // 2], 2) if lat else None,
         }

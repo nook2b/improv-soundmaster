@@ -1,3 +1,4 @@
+import pytest
 import numpy as np
 
 from soundmaster.clock import FakeClock
@@ -38,6 +39,31 @@ def test_vad_force_cuts_long_speech():
     utts = run_vad(sig, EnergyVAD(SR, max_utterance_s=6.0))
     assert len(utts) >= 3 and utts[0].forced_cut
     assert all(u.t_end - u.t_start <= 6.1 for u in utts)
+
+
+def test_vad_pauses_over_steady_bed():
+    """Ровная подложка −25 dBFS (музыка/колонки в рекордере) + реплики с паузами:
+    фразы заканчиваются на паузах, а не принудительными кусками по 6 с."""
+    rng = np.random.default_rng(3)
+    parts, ends = [], []
+    t = 0.0
+    for i in range(12):
+        pause = 1.0 + 0.5 * (i % 3)
+        dur = 1.5 + 0.3 * (i % 4)
+        parts += [np.zeros(int(pause * SR), np.float32), speech_like(dur, amp=0.8)]
+        t += pause + dur
+        ends.append(t)
+    parts.append(np.zeros(SR, np.float32))
+    x = np.concatenate(parts)
+    n = np.arange(len(x)) / SR
+    bed = 10 ** (-25 / 20) * np.sqrt(2) * np.sin(2 * np.pi * 330 * n) + 0.01 * rng.standard_normal(len(x))
+    vad = EnergyVAD(SR)
+    utts = run_vad((x + bed).astype(np.float32), vad)
+    assert not any(u.forced_cut for u in utts)
+    assert len(utts) == 12
+    for u, e in zip(utts, ends):
+        assert e - 0.1 < u.t_end < e + 0.8
+    assert vad.noise_db > -30
 
 
 def test_hallucinations_removed():
@@ -164,3 +190,131 @@ def test_camera_args_per_platform(monkeypatch):
     assert args[:2] == ["-f", "dshow"] and args[-1] == "video=Logitech BRIO"
     monkeypatch.setattr(_sys, "platform", "linux")
     assert ff.camera_input_args("1", "1280x720", 30)[-1] == "/dev/video1"
+
+
+def test_probe_swaps_size_for_rotated_video(monkeypatch):
+    import json as _json
+    import subprocess as _sp
+
+    from soundmaster.media import ffmpeg as ff
+
+    def fake_probe(rotation_stream):
+        data = {"format": {"duration": "3.0"}, "streams": [
+            {"codec_type": "video", "width": 1920, "height": 1080, **rotation_stream},
+            {"codec_type": "audio"}]}
+        return lambda *a, **k: _sp.CompletedProcess(a, 0, _json.dumps(data), "")
+
+    monkeypatch.setattr(ff, "ffmpeg_bin", lambda name="ffmpeg": name)
+    for extra, size in [({"side_data_list": [{"side_data_type": "Display Matrix", "rotation": -90}]}, (1080, 1920)),
+                        ({"tags": {"rotate": "270"}}, (1080, 1920)),
+                        ({"tags": {"rotate": "180"}}, (1920, 1080)),
+                        ({}, (1920, 1080))]:
+        monkeypatch.setattr(ff.subprocess, "run", fake_probe(extra))
+        info = ff.probe("phone.mov")
+        assert (info.width, info.height) == size
+
+
+def test_camera_reader_survives_stderr_flood_and_frame_errors(monkeypatch):
+    import sys as _sys
+
+    from soundmaster.media import ffmpeg as ff
+
+    w, h = 4, 2
+    script = ("import sys\n"
+              "for i in range(4000): sys.stderr.write('frame dropped %d\\n' % i)\n"
+              "sys.stderr.flush()\n"
+              f"sys.stdout.buffer.write(bytes({w * ff.ZOOM_RES * h * ff.ZOOM_RES * 3 * 3}))\n"
+              "sys.stdout.flush()\n"
+              "sys.stderr.write('конец\\n')\n")
+    real_popen = ff.subprocess.Popen
+    # Вместо ffmpeg — скрипт: много строк в stderr (как DirectShow о пропусках), затем 3 кадра.
+    monkeypatch.setattr(ff, "ffmpeg_bin", lambda name="ffmpeg": name)
+    monkeypatch.setattr(ff.subprocess, "Popen", lambda cmd, **k: real_popen([_sys.executable, "-c", script], **k))
+    got = []
+
+    def on_frame(t, rgb):
+        got.append(rgb.shape)
+        if len(got) == 1:
+            raise ValueError("сбой детектора")
+
+    cam = ff.CameraReader("0", 5, w, h, on_frame, FakeClock(0))
+    cam.start()
+    cam._thread.join(timeout=10)
+    assert not cam._thread.is_alive()
+    assert got == [(h, w, 3)] * 3 and cam.frame_errors == 1
+    assert cam.error and "камера остановилась" in cam.error and "конец" in cam.error
+    cam.stop()
+
+
+def test_asr_worker_busy_until_processed():
+    import threading as _threading
+
+    gate = _threading.Event()
+
+    class SlowASR(ScriptedASR):
+        def transcribe(self, audio, t_start=0.0, t_end=0.0):
+            gate.wait(5)
+            return "текст"
+
+    got = []
+    w = ASRWorker(SlowASR([]), FakeClock(0), got.append)
+    assert not w.busy
+    w.start()
+    assert w.wait_ready(5) and w.state == "ready"
+    u = run_vad(np.concatenate([silence(0.5), speech_like(1.0), silence(1.0)]), EnergyVAD(SR))[0]
+    w.submit(u)
+    import time as _time
+    _time.sleep(0.1)
+    assert w.q.empty() and w.busy  # фраза взята из очереди, но ещё распознаётся
+    gate.set()
+    for _ in range(100):
+        if not w.busy:
+            break
+        _time.sleep(0.02)
+    assert not w.busy and [t.text for t in got] == ["текст"]
+    w.stop()
+
+
+def test_camera_records_to_file_while_analysing(tmp_path, monkeypatch):
+    """Камера на шоу: кадры идут в анализ и одновременно пишутся в camera.mkv (разбор и дообучение)."""
+    import shutil
+    import time
+
+    if shutil.which("ffmpeg") is None:
+        pytest.skip("нет ffmpeg")
+    from soundmaster.clock import Clock
+    from soundmaster.media import ffmpeg as ff
+
+    monkeypatch.setattr(ff, "camera_input_args", lambda cam, size, fps: [
+        "-re", "-f", "lavfi", "-i", f"testsrc=size={size}:rate={fps}"])
+    got = []
+    cam = ff.CameraReader("0", 10, 64, 36, lambda t, rgb: got.append(rgb.shape), Clock(),
+                          capture_size="320x240", capture_fps=25, record=tmp_path / "camera.mkv")
+    cam.start()
+    deadline = time.monotonic() + 10
+    while len(got) < 15 and time.monotonic() < deadline:
+        time.sleep(0.1)
+    cam.stop()
+    assert got and got[0] == (36, 64, 3) and cam.t_record_start is not None
+    info = ff.probe(tmp_path / "camera.mkv")
+    assert info.has_video and info.duration > 0.5
+
+
+def test_camera_zoom_crop_and_run_flags():
+    import numpy as np
+
+    from soundmaster.app import apply_run_overrides
+    from soundmaster.media.ffmpeg import crop_zoom
+
+    img = np.zeros((40, 80, 3), np.uint8)
+    img[:, 40:] = 200  # правая половина светлая
+    assert crop_zoom(img, 20, 10).shape == (10, 20, 3)
+    right = crop_zoom(img, 20, 10, zoom=2.0, cx=1.0, cy=0.5)  # приближение к правому краю
+    assert right.min() == 200
+    assert crop_zoom(img, 20, 10, zoom=1.0)[:, :10].max() == 0  # без приближения — весь кадр
+
+    class Cfg:
+        raw = {"video": {"enabled": True}}
+
+    apply_run_overrides(Cfg, zoom=1.3, center="0.5,0.6")
+    assert Cfg.raw["video"]["zoom"] == 1.3 and Cfg.raw["video"]["center"] == [0.5, 0.6]

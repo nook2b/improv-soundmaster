@@ -28,17 +28,17 @@ def quiet(sec):
 
 @pytest.fixture(scope="module")
 def scene_video(tmp_path_factory):
-    """12 с: реплики на 1–2.5 с («птичка»), 4–4.6 с («чик»), 6–7.5 с («звонит в дверь»);
-    на 9–10.5 с — проход крупной фигуры перед камерой."""
+    """14 с: реплики на 1–2.5 с («птичка»), 4–4.6 с («чик»), 6–7.5 с («звонит в дверь»);
+    на 10.5–12 с — проход крупной фигуры перед камерой (после 10 с защиты начала сцены)."""
     d = tmp_path_factory.mktemp("media")
-    audio = np.concatenate([quiet(1), tone(1.5), quiet(1.5), tone(0.6), quiet(1.4), tone(1.5), quiet(4.5)])
+    audio = np.concatenate([quiet(1), tone(1.5), quiet(1.5), tone(0.6), quiet(1.4), tone(1.5), quiet(6.5)])
     write_wav(d / "a.wav", audio, SR)
     frames = []
-    for i in range(12 * FPS):
+    for i in range(14 * FPS):
         f = np.full((H, W, 3), 40, np.uint8)
         t = i / FPS
-        if 9.0 <= t <= 10.5:
-            x = int((t - 9.0) / 1.5 * (W - 30))
+        if 10.5 <= t <= 12.0:
+            x = int((t - 10.5) / 1.5 * (W - 30))
             f[int(H * 0.1):, x:x + 30] = 220
         frames.append(f)
     raw = d / "v.rgb"
@@ -59,7 +59,8 @@ def run(scene_video, tmp_path, rules=None, **kw):
     brain = FakeBrain(registry, rules=rules or [("звонит в дверь", {"type": "effect", "id": "doorbell",
                                                                     "reason": "звонок в дверь", "confidence": "high"})])
     opts = ReplayOptions(media=scene_video, config=ROOT / "config" / "show.yaml", speed=0,
-                         transcript=scene_video.with_suffix(".txt"), out_dir=tmp_path, **kw)
+                         transcript=scene_video.with_suffix(".txt"), out_dir=tmp_path,
+                         **{"scene_cut_kind": "pixel", **kw})
     rp = Replay(opts, brain=brain)
     summary = rp.run()
     return summary, load_journal(rp.out_dir / "journal.jsonl"), rp
@@ -119,12 +120,13 @@ def test_replay_realtime_threads(scene_video, tmp_path):
     brain = FakeBrain(registry, latency=0.3, rules=[("звонит в дверь", {"type": "effect", "id": "doorbell",
                                                                         "reason": "звонок", "confidence": "high"})])
     opts = ReplayOptions(media=scene_video, config=ROOT / "config" / "show.yaml", speed=1,
-                         transcript=scene_video.with_suffix(".txt"), out_dir=tmp_path, max_seconds=8.5)
+                         transcript=scene_video.with_suffix(".txt"), out_dir=tmp_path, max_seconds=8.5,
+                         scene_cut_kind="pixel")
     rp = Replay(opts, brain=brain)
     summary = rp.run()
     j = load_journal(rp.out_dir / "journal.jsonl")
     assert summary["transcripts"] == 3
-    assert summary["brain_latency_p50"] >= 0.3
+    assert summary["brain_latency_p50"] >= 0.25  # подставная задержка 0,3 с; часы Windows — шаг ~15 мс
     assert 0 <= summary["asr_delay_p50"] < 0.5
     assert any(r["kind"] == "decision" and r["effect"] == "doorbell" for r in j)
 
@@ -142,6 +144,7 @@ def test_cli_replay_by_url(scene_video, tmp_path, monkeypatch):
     cfg["registry"] = str(ROOT / "config" / "registry.yaml")
     cfg["input_profile"] = str(ROOT / "config" / "inputs" / "recorder.yaml")
     cfg["recording"]["dir"] = str(tmp_path / "rec")
+    cfg["scene_cut"]["kind"] = "pixel"
     show = tmp_path / "show.yaml"
     show.write_text(yaml.safe_dump(cfg, allow_unicode=True), encoding="utf-8")
 
@@ -160,10 +163,11 @@ def test_cli_replay_by_url(scene_video, tmp_path, monkeypatch):
 def test_replay_music_auto_and_scene_cut_changes_music(scene_video, tmp_path):
     """Музыка от AI включается сама; «монтаж» в AUTO начинает новую сцену, музыка — в нейтральную."""
     music = {"type": "music", "id": None, "reason": "фотограф", "confidence": "high",
-             "genre": "comedy", "mood": "playful", "energy": "medium", "tempo": "medium"}
+             "genre": "comedy", "mood": "playful", "energy": "medium", "tempo": "medium",
+             "instrument": "ukulele"}
     summary, j, rp = run(scene_video, tmp_path, rules=[("птичка", music)], scene_cut_mode="AUTO")
     dec = [(r["call"], r["effect"], r["result"]) for r in j if r["kind"] == "decision"]
-    assert ("music_style", "comedy/playful/medium/medium", "started") in dec
+    assert ("music_style", "comedy/playful/medium/medium/ukulele", "started") in dec
     assert ("scene_cut", "new_scene", "started") in dec
     t_music = next(r["t"] for r in j if r["kind"] == "decision" and r["call"] == "music_style")
     t_cut = next(r["t"] for r in j if r["kind"] == "decision" and r["call"] == "scene_cut")
@@ -172,3 +176,47 @@ def test_replay_music_auto_and_scene_cut_changes_music(scene_video, tmp_path):
     assert rp.music.current("music").id == f"style:{neutral.id}"
     assert rp.music.active["music"].owner == "system"
     assert any(r["kind"] == "music" and r.get("state") == f"style:{neutral.id}" and r["t"] >= t_cut for r in j)
+
+
+def test_replay_realtime_waits_for_asr_warmup(scene_video, tmp_path):
+    """Подача записи начинается только после загрузки модели распознавания."""
+    import time as _time
+
+    from soundmaster.media.asr import ScriptedASR, load_transcript_file
+
+    class SlowASR(ScriptedASR):
+        def warmup(self):
+            _time.sleep(1.0)
+
+    asr = SlowASR(load_transcript_file(scene_video.with_suffix(".txt")))
+    opts = ReplayOptions(media=scene_video, config=ROOT / "config" / "show.yaml", speed=1,
+                         out_dir=tmp_path, max_seconds=3.0, video=False)
+    rp = Replay(opts, asr=asr)
+    summary = rp.run()
+    j = load_journal(rp.out_dir / "journal.jsonl")
+    kinds = [r["kind"] for r in j]
+    warm = next(r for r in j if r["kind"] == "asr_warmup")
+    assert warm["state"] == "ready" and warm["seconds"] >= 0.9
+    assert kinds.index("asr_warmup") < kinds.index("replay_start")
+    assert summary["transcripts"] == 1
+
+
+def test_replay_realtime_feeder_error_does_not_hang(scene_video, tmp_path):
+    import threading as _threading
+
+    opts = ReplayOptions(media=scene_video, config=ROOT / "config" / "show.yaml", speed=1,
+                         transcript=scene_video.with_suffix(".txt"), out_dir=tmp_path, max_seconds=2.0)
+    rp = Replay(opts)
+
+    def broken(*a, **k):
+        raise RuntimeError("сломанный кадр")
+
+    rp.listener.feed_frame = broken
+    th = _threading.Thread(target=rp.run, daemon=True)
+    th.start()
+    th.join(timeout=60)
+    assert not th.is_alive(), "прогон завис после ошибки подачи"
+    assert rp.feeder_error and "сломанный кадр" in rp.feeder_error
+    j = load_journal(rp.out_dir / "journal.jsonl")
+    assert any(r["kind"] == "replay_error" for r in j)
+    assert any(r["kind"] == "replay_end" for r in j)

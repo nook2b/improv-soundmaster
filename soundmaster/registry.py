@@ -74,6 +74,7 @@ class MusicState:
     fade_in: float = 2.0
     fade_out: float = 3.0
     gain_db: float = -6.0
+    ai: bool = True  # False — модель не включает, только человек с пульта
 
 
 @dataclass
@@ -85,6 +86,7 @@ class VocabItem:
     text: str = ""  # фрагмент описания для генератора (Lyria понимает английский)
     config: dict[str, Any] = field(default_factory=dict)  # параметры генератора: bpm, density, brightness
     fallback: str | None = None  # музыкальное состояние-файл на случай сбоя генератора (только у mood)
+    solo: str | None = None  # только у жанра: свой «сольный» текст вместо общего (например, с бочкой)
 
 
 @dataclass
@@ -122,13 +124,24 @@ class MusicVocabulary:
     fade_in: float = 3.0
     fade_out: float = 3.0
     gain_db: float = -8.0
+    # Непусто — музыка только сольная: инструмент обязателен (auto нельзя), а этот текст
+    # добавляется к запросу генератора, чтобы Lyria не дописывала аккомпанемент.
+    solo: str = ""
+    # Общие параметры генератора для всей музыки (Lyria: bpm, mute_drums, mute_bass …). bpm один на
+    # всё шоу: смена bpm в Lyria требует сброса контекста (обрыв), а постоянный — никогда.
+    base_config: dict[str, Any] = field(default_factory=dict)
+    # Только для записи пула (плавные переходы там не нужны): guidance, temperature … и доп. текст.
+    pool_config: dict[str, Any] = field(default_factory=dict)
+    pool_text: str = ""
 
     def validate(self, style: MusicStyle) -> str | None:
         for name, value, table in (("genre", style.genre, self.genres), ("mood", style.mood, self.moods),
                                    ("energy", style.energy, self.energy), ("tempo", style.tempo, self.tempo)):
             if value not in table:
                 return f"unknown_{name}"
-        if style.instrument != "auto" and style.instrument not in self.instruments:
+        if style.instrument == "auto":
+            return "instrument_required" if self.solo else None
+        if style.instrument not in self.instruments:
             return "unknown_instrument"
         return None
 
@@ -148,10 +161,42 @@ class MusicVocabulary:
             # иначе Lyria добавляет инструменты из описания жанра).
             parts = [(g, 0.5), (self.instruments[style.instrument], 1.5), (m, 1.0), (e, 0.5), (t, 0.5)]
         prompts = [{"text": x.text, "weight": w} for x, w in parts if x.text]
-        config: dict[str, Any] = {}
+        solo = g.solo if g.solo is not None else self.solo
+        if solo and style.instrument != "auto":
+            prompts.append({"text": solo, "weight": 1.0})
+        return {"prompts": prompts, "config": self._config(parts)}
+
+    def _config(self, parts: list, extra: dict[str, Any] | None = None) -> dict[str, Any]:
+        """Общие параметры → (для пула) параметры записи → параметры слов: жанр может переопределить
+        bpm или включить барабаны, и это сильнее общих правил."""
+        config: dict[str, Any] = dict(self.base_config)
+        config.update(extra or {})
         for x, _ in parts:
             config.update(x.config)
-        return {"prompts": prompts, "config": config}
+        return config
+
+    def pool_preset(self, style: MusicStyle, extra: str = "") -> dict[str, Any]:
+        """Пресет для записи мелодии пула: живой пресет + строже к описанию + «под диалог»."""
+        p = self.preset(style)
+        g, m, e, t = self.genres[style.genre], self.moods[style.mood], self.energy[style.energy], self.tempo[style.tempo]
+        items = [(g, 0), (m, 0), (e, 0), (t, 0)] + ([(self.instruments[style.instrument], 0)]
+                                                      if style.instrument != "auto" else [])
+        p["config"] = self._config(items, self.pool_config)
+        if extra:
+            p["prompts"].insert(2, {"text": extra, "weight": 1.2})
+        if self.pool_text:
+            p["prompts"].append({"text": self.pool_text, "weight": 1.0})
+        return p
+
+
+@dataclass
+class PoolTrack:
+    """Записанная мелодия пула: стиль словаря + файл (sounds/pool/<жанр>/<n>-<инструмент>.flac)."""
+
+    style: MusicStyle
+    file: str
+    n: int  # номер в жанре, с 1
+    extra: str = ""  # уточнение к промпту именно этой мелодии (способ игры, характер)
 
 
 @dataclass
@@ -176,6 +221,7 @@ class Registry:
     sounds_dir: Path
     scene_end_effect: str | None = None  # какой эффект звучит при подтверждении подсказки отбивки
     vocabulary: MusicVocabulary | None = None  # словарь музыки для генератора; None — только состояния-файлы
+    pool: dict[str, list[PoolTrack]] = field(default_factory=dict)  # жанр → записанные мелодии
 
     def music_style_state(self, style: MusicStyle) -> MusicState:
         """Музыкальное состояние для стиля из словаря: пресет генератора + резервный файл настроения."""
@@ -284,9 +330,11 @@ def load_registry(path: str | Path) -> Registry:
     hotkeys: dict[str, str] = {}
     for e in effects.values():
         if e.hotkey:
-            _require(e.hotkey not in hotkeys, f"клавиша {e.hotkey!r} у {hotkeys.get(e.hotkey)} и {e.id}")
-            _require(e.hotkey.lower() not in RESERVED_KEYS, f"{e.id}: клавиша {e.hotkey!r} зарезервирована пультом")
-            hotkeys[e.hotkey] = e.id
+            # Пульт сравнивает клавиши без регистра — значит, и дубли ищем без регистра.
+            k = e.hotkey.lower()
+            _require(k not in hotkeys, f"клавиша {e.hotkey!r} у {hotkeys.get(k)} и {e.id}")
+            _require(k not in RESERVED_KEYS, f"{e.id}: клавиша {e.hotkey!r} зарезервирована пультом")
+            hotkeys[k] = e.id
 
     states: dict[str, MusicState] = {}
     for sid, raw in (data.get("music_states") or {}).items():
@@ -303,21 +351,45 @@ def load_registry(path: str | Path) -> Registry:
             fade_in=float(raw.get("fade_in", 2.0)),
             fade_out=float(raw.get("fade_out", 3.0)),
             gain_db=float(raw.get("gain_db", -6.0)),
+            ai=bool(raw.get("ai", True)),
         )
         _require(states[sid].file or states[sid].generator, f"{sid}: нужен file или generator")
         hk = states[sid].hotkey
         if hk:
-            _require(hk not in hotkeys, f"клавиша {hk!r} у {hotkeys.get(hk)} и {sid}")
-            _require(hk.lower() not in RESERVED_KEYS, f"{sid}: клавиша {hk!r} зарезервирована пультом")
-            hotkeys[hk] = sid
+            k = hk.lower()
+            _require(k not in hotkeys, f"клавиша {hk!r} у {hotkeys.get(k)} и {sid}")
+            _require(k not in RESERVED_KEYS, f"{sid}: клавиша {hk!r} зарезервирована пультом")
+            hotkeys[k] = sid
 
     scene_end_effect = g.get("scene_end_effect", "scene_end" if "scene_end" in effects else None)
     _require(scene_end_effect is None or scene_end_effect in effects,
              f"scene_end_effect {scene_end_effect!r} нет в effects")
 
     vocabulary = _parse_vocabulary(data.get("music_vocabulary"), states)
+    pool = _parse_pool(data.get("music_pool"), vocabulary)
     return Registry(effects=effects, music_states=states, limits=limits, sounds_dir=sounds_dir,
-                    scene_end_effect=scene_end_effect, vocabulary=vocabulary)
+                    scene_end_effect=scene_end_effect, vocabulary=vocabulary, pool=pool)
+
+
+def _parse_pool(raw: dict[str, Any] | None, vocab: MusicVocabulary | None) -> dict[str, list[PoolTrack]]:
+    if not raw:
+        return {}
+    _require(vocab is not None, "music_pool: нужен music_vocabulary")
+    assert vocab is not None
+    pool: dict[str, list[PoolTrack]] = {}
+    for genre, items in raw.items():
+        _require(genre in vocab.genres, f"music_pool.{genre}: нет такого жанра в словаре")
+        _require(isinstance(items, list) and items, f"music_pool.{genre}: нужен список мелодий")
+        tracks = []
+        for n, spec in enumerate(items, 1):
+            # «настроение/энергия/темп/инструмент [| уточнение к промпту]»
+            head, _, extra = str(spec).partition("|")
+            style = MusicStyle.parse(f"{genre}/{head.strip()}")
+            bad = vocab.validate(style)
+            _require(bad is None, f"music_pool.{genre}[{n}] {spec!r}: {bad}")
+            tracks.append(PoolTrack(style, f"pool/{genre}/{n}-{style.instrument}.flac", n, extra.strip()))
+        pool[genre] = tracks
+    return pool
 
 
 def _parse_vocabulary(raw: dict[str, Any] | None, states: dict[str, MusicState]) -> MusicVocabulary | None:
@@ -339,7 +411,12 @@ def _parse_vocabulary(raw: dict[str, Any] | None, states: dict[str, MusicState])
             _require(fb is None or fb in states, f"music_vocabulary.{key}.{iid}: нет состояния {fb!r}")
             _require(fb is None or states[fb].channel == "music",
                      f"music_vocabulary.{key}.{iid}: резерв {fb!r} должен быть на канале music")
-            table[iid] = VocabItem(iid, it.get("label", iid), it.get("text", ""), dict(it.get("config") or {}), fb)
+            table[iid] = VocabItem(iid, it.get("label", iid), it.get("text", ""), dict(it.get("config") or {}), fb,
+                                   it.get("solo") if key == "genres" else None)
         tables[key] = table
     return MusicVocabulary(**tables, fade_in=float(raw.get("fade_in", 3.0)),
-                           fade_out=float(raw.get("fade_out", 3.0)), gain_db=float(raw.get("gain_db", -8.0)))
+                           fade_out=float(raw.get("fade_out", 3.0)), gain_db=float(raw.get("gain_db", -8.0)),
+                           solo=str(raw.get("solo") or ""),
+                           base_config=dict(raw.get("base_config") or {}),
+                           pool_config=dict(raw.get("pool_config") or {}),
+                           pool_text=str(raw.get("pool_text") or ""))

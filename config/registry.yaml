@@ -105,83 +105,82 @@ effects:
     mode: SUGGEST
     hotkey: "0"
 
-# Музыкальные состояния: AI выбирает id, программа — файл и/или проверенный пресет генератора.
-# file — библиотечный вариант и резерв генератора. generator — пресет для включённого генератора:
-#   test_tone:      root_hz, bpm, chord (полутоны), brightness
-#   lyria_realtime: prompts [{text, weight}], config {bpm, density, brightness, ...}
+# Музыкальные состояния — звуки-«фоны» из файлов. Сейчас здесь только атмосфера места (включается
+# вручную); музыку ведут словарь music_vocabulary (генератор) и пул записей music_pool (ниже).
+# Можно добавить и музыку-файл: {label, channel: music, file, hotkey, generator: {...}}.
 music_states:
-  romantic:
-    label: Романтика
-    channel: music
-    file: music/romantic.wav
-    hotkey: "q"
-    generator:
-      root_hz: 220
-      bpm: 60
-      chord: [0, 4, 7, 11]
-      brightness: 0.3
-      prompts: [{ text: "soft romantic piano, warm strings, slow", weight: 1.0 }]
-      config: { bpm: 70, density: 0.3, brightness: 0.4 }
-
-  tension:
-    label: Напряжение
-    channel: music
-    file: music/tension.wav
-    hotkey: "w"
-    generator:
-      root_hz: 110
-      bpm: 90
-      chord: [0, 1, 6]
-      brightness: 0.6
-      prompts: [{ text: "suspenseful low drones, ticking pulse, thriller", weight: 1.0 }]
-      config: { bpm: 90, density: 0.5, brightness: 0.3 }
-
+  # Атмосфера места — только вручную (ai: false): под речь и музыку гул толпы даёт слишком много шума
+  # (решение Ивана, 2026-10-06). ai: true — модель снова сможет включать её сама.
   restaurant:
     label: Ресторан (атмосфера)
     channel: ambience
     file: ambience/restaurant.wav
+    ai: false
     hotkey: "e"
+
+  restaurant_outside:
+    label: Кафе на улице (атмосфера)
+    channel: ambience
+    file: ambience/restaurant_outside.wav
+    ai: false
+    hotkey: "t"
 
   rain:
     label: Дождь (атмосфера)
     channel: ambience
     file: ambience/rain.wav
+    ai: false
     hotkey: "r"
 
 # Словарь музыки для генератора (Lyria RealTime). Модель выбирает по одному слову из каждого
 # раздела (жанр / настроение / энергия / темп), программа собирает из них запрос к генератору.
 # Свободный текст от модели не принимается. text — для генератора (по-английски), label — для пульта.
-# fallback у настроения — музыкальное состояние-файл, если генератор недоступен (иначе тишина).
+# Если генератор недоступен — играет запись того же жанра из пула music_pool (ниже).
 music_vocabulary:
   gain_db: -8
   fade_in: 3
   fade_out: 3
+  # Музыка только сольная (решение Ивана, 2026-10-10): жанр задаёт характер, а не инструменты;
+  # инструмент выбирается всегда, к запросу Lyria добавляется этот текст.
+  solo: "exactly one unaccompanied solo instrument playing a sparse, simple monophonic melody; no chords, no accompaniment, no percussion, no bass, no pads, no other instruments, no vocals"
+  # Темп числом и без барабанов/баса — для всей музыки (решение после прослушки 2026-10-16: «слишком
+  # быстро», «вступают другие инструменты»). Слова «slow tempo» Lyria почти не слушает, bpm — слушает.
+  # bpm один на всё шоу: его смена в Lyria = сброс контекста (обрыв), а постоянный — без обрывов.
+  base_config: { bpm: 66, mute_drums: true, mute_bass: true }
+  # Только для записи пула: строже следовать описанию, меньше случайности (ровнее мелодия).
+  # Формула из гайда по промптингу Lyria (2026-10-17): «под диалог», ровная динамика, без кульминаций.
+  pool_config: { bpm: 60, guidance: 5.0, temperature: 0.8 }
+  pool_text: "minimal underscore beneath spoken theatre dialogue, lots of space between notes, soft steady dynamics, constant intensity, no dramatic builds, no climax, no sudden accents, a small repeating loop-friendly motif"
   genres:
-    underscore:  { label: "Нейтральный фон", text: "subtle cinematic underscore, soft pads, unobtrusive background music" }
-    drama:       { label: "Драма", text: "dramatic orchestral film score, strings and piano" }
-    comedy:      { label: "Комедия", text: "quirky comedic underscore, pizzicato strings, bassoon, playful percussion" }
-    noir:        { label: "Нуар/детектив", text: "film noir detective jazz, muted trumpet, upright bass, brushed drums" }
-    thriller:    { label: "Триллер", text: "thriller underscore, pulsing synth bass, ticking percussion, low strings" }
-    horror:      { label: "Ужасы", text: "horror ambience, dissonant strings, eerie drones, sparse piano" }
-    romance:     { label: "Романтика", text: "romantic film score, warm strings, gentle piano" }
-    western:     { label: "Вестерн", text: "spaghetti western, twangy electric guitar, whistling, harmonica" }
-    action:      { label: "Экшн/погоня", text: "action chase music, driving drums, staccato strings, brass hits" }
-    fantasy:     { label: "Сказка/фэнтези", text: "fairy tale fantasy music, harp, celesta, flutes, magical" }
-    scifi:       { label: "Фантастика", text: "science fiction soundtrack, analog synthesizers, arpeggios, spacey pads" }
-    epic:        { label: "Эпос", text: "epic orchestral music, choir, big drums, heroic brass" }
-    cartoon:     { label: "Мультфильм", text: "cartoon music, xylophone, slide whistle, bouncy tuba" }
-    lounge:      { label: "Бар/лаунж", text: "lounge jazz, smooth piano trio, background bar music" }
-    period:      { label: "Старина/классика", text: "baroque chamber music, harpsichord, string quartet" }
-    folk:        { label: "Деревня/фолк", text: "folk music, accordion, acoustic guitar, balalaika" }
-    electronic:  { label: "Клуб/электроника", text: "electronic dance music, four on the floor beat, synth bass" }
-    sport:       { label: "Спорт/соревнование", text: "sports anthem, energetic rock drums, electric guitar riffs" }
+    underscore:  { label: "Нейтральный фон", text: "modern everyday background underscore, contemporary indie film feeling, unobtrusive, simple sparse melody" }
+    drama:       { label: "Драма", text: "dramatic emotional film score feeling, expressive phrasing" }
+    comedy:      { label: "Комедия", text: "quirky comedic tune, bouncy staccato phrases" }
+    noir:        { label: "Нуар/детектив", text: "film noir detective jazz, smoky bluesy phrasing" }
+    # Без слова «thriller»: ElevenLabs принимает его за песню М. Джексона и отклоняет запрос.
+    thriller:    { label: "Триллер", text: "suspense film score, uneasy tension, repetitive ostinato, pulsing" }
+    horror:      { label: "Ужасы", text: "horror film, creepy, dark, eerie dissonant intervals, unsettling tension, sparse" }
+    romance:     { label: "Романтика", text: "romantic, warm lyrical melody" }
+    western:     { label: "Вестерн", text: "spaghetti western, twangy, wide open desert feeling" }
+    action:      { label: "Азарт/погоня", text: "action chase, driving fast repeated notes, urgent" }
+    fantasy:     { label: "Сказка/фэнтези", text: "fairy tale fantasy, magical, whimsical" }
+    scifi:       { label: "Фантастика", text: "science fiction, spacey arpeggios, otherworldly" }
+    epic:        { label: "Эпос", text: "epic heroic grand melody, triumphant phrasing" }
+    cartoon:     { label: "Мультфильм", text: "cartoon music, playful bouncy slapstick tune" }
+    lounge:      { label: "Бар/лаунж", text: "lounge jazz, smooth relaxed bar music" }
+    period:      { label: "Старина/классика", text: "baroque classical period style, ornamented melody" }
+    folk:        { label: "Деревня/фолк", text: "folk tune, rustic village dance feeling" }
+    # Клуб без бита не звучит как клуб (оценка Ивана) — здесь, и только здесь, лёгкая бочка и свой темп.
+    electronic:  { label: "Клуб/электроника", text: "relaxed deep house club music, hypnotic repeating synth riff",
+                   solo: "exactly one monophonic synthesizer melody over only a soft muted four-on-the-floor kick drum; no snare, no hi-hats, no claps, no other percussion, no bass, no pads, no chords, no vocals",
+                   config: { mute_drums: false, bpm: 100 } }
+    sport:       { label: "Спорт/соревнование", text: "sports anthem, energetic rousing riff" }
   moods:
-    tense:       { label: "напряжение", text: "tense, suspenseful", fallback: tension }
-    ominous:     { label: "угроза", text: "ominous, dark, threatening", fallback: tension }
-    mysterious:  { label: "загадка", text: "mysterious, curious, enigmatic", fallback: tension }
-    anxious:     { label: "тревога", text: "anxious, nervous, uneasy", fallback: tension }
+    tense:       { label: "напряжение", text: "tense, suspenseful" }
+    ominous:     { label: "угроза", text: "ominous, dark, threatening" }
+    mysterious:  { label: "загадка", text: "mysterious, curious, enigmatic" }
+    anxious:     { label: "тревога", text: "anxious, nervous, uneasy" }
     sad:         { label: "грусть", text: "sad, melancholic, sorrowful" }
-    tender:      { label: "нежность", text: "tender, loving, intimate", fallback: romantic }
+    tender:      { label: "нежность", text: "tender, loving, intimate" }
     happy:       { label: "радость", text: "happy, cheerful, bright" }
     playful:     { label: "озорство", text: "playful, mischievous, light-hearted" }
     absurd:      { label: "абсурд", text: "absurd, silly, clumsy, comedic" }
@@ -189,24 +188,155 @@ music_vocabulary:
     calm:        { label: "спокойствие", text: "calm, peaceful, relaxed" }
     nostalgic:   { label: "ностальгия", text: "nostalgic, wistful, bittersweet" }
   energy:
-    low:    { label: "тихо", config: { density: 0.2, brightness: 0.3 } }
-    medium: { label: "средне", config: { density: 0.45, brightness: 0.5 } }
-    high:   { label: "мощно", config: { density: 0.75, brightness: 0.65 } }
-  # Состав: по умолчанию (auto) — как принято в жанре; иногда для разнообразия — один инструмент
-  # или маленький состав (например, только гитара на тихую сцену).
+    low:    { label: "тихо", config: { density: 0.12, brightness: 0.3 } }
+    medium: { label: "средне", config: { density: 0.25, brightness: 0.45 } }
+    high:   { label: "мощно", config: { density: 0.4, brightness: 0.6 } }
+  # Инструмент — всегда один. Модель выбирает его на сцену; в соседних сценах инструмент не повторяется.
   instruments:
-    guitar:      { label: "только гитара", text: "solo acoustic guitar only, fingerpicking, no other instruments" }
-    electric:    { label: "только электрогитара", text: "solo clean electric guitar only, reverb, no other instruments" }
-    piano:       { label: "только фортепиано", text: "solo piano only, no other instruments" }
-    strings:     { label: "струнный квартет", text: "string quartet only, no drums" }
-    accordion:   { label: "только аккордеон", text: "solo accordion only, no other instruments" }
-    synth:       { label: "только синтезатор", text: "solo analog synthesizer pads only, no drums" }
-    percussion:  { label: "только ударные", text: "percussion only, hand drums and shakers, no melody" }
-    musicbox:    { label: "музыкальная шкатулка", text: "music box and celesta only, delicate" }
-    brass:       { label: "медные духовые", text: "small brass ensemble only, trumpet and trombone" }
-    winds:       { label: "флейта/кларнет", text: "solo woodwinds only, flute and clarinet" }
-  # Темп — словами, а не bpm: смена bpm в Lyria требует сброса и звучит обрывом, а слова перетекают плавно.
+    guitar:      { label: "гитара", text: "solo nylon-string acoustic guitar, gently fingerpicked single notes" }
+    electric:    { label: "электрогитара", text: "solo clean electric guitar with reverb, single-note melody" }
+    piano:       { label: "фортепиано", text: "solo soft piano, single-note melody only, no chords, no left-hand accompaniment" }
+    violin:      { label: "скрипка", text: "solo violin, one melodic line, measured gentle bowing" }
+    pizzicato:   { label: "скрипка пиццикато", text: "solo violin played pizzicato, plucked single notes" }
+    cello:       { label: "виолончель", text: "solo cello, sustained gentle notes in a low register" }
+    doublebass:  { label: "контрабас", text: "solo upright double bass, softly plucked pizzicato, low register" }
+    banjo:       { label: "банджо", text: "solo banjo, gently plucked single notes" }
+    harmonica:   { label: "губная гармошка", text: "solo harmonica, single breathy notes" }
+    accordion:   { label: "аккордеон", text: "solo accordion, gentle single-note melody, soft bellows" }
+    ukulele:     { label: "укулеле", text: "solo ukulele, gently plucked single notes, no strumming" }
+    mandolin:    { label: "мандолина", text: "solo mandolin, soft slow tremolo single notes" }
+    balalaika:   { label: "балалайка", text: "solo balalaika, Russian folk, soft plucked single notes" }
+    harp:        { label: "арфа", text: "solo harp, sparse plucked single notes, no arpeggios" }
+    lute:        { label: "лютня", text: "solo medieval lute, gently plucked single notes" }
+    flute:       { label: "флейта", text: "solo flute, soft breathy single line" }
+    clarinet:    { label: "кларнет", text: "solo clarinet, soft single melodic line" }
+    bassoon:     { label: "фагот", text: "solo bassoon, short detached notes" }
+    saxophone:   { label: "саксофон", text: "solo saxophone, soft breathy low register, single melodic line" }
+    trumpet:     { label: "труба", text: "solo muted trumpet, one single melodic line" }
+    horn:        { label: "валторна", text: "solo French horn, warm noble single line" }
+    marimba:     { label: "маримба/ксилофон", text: "solo marimba, soft mallets, gentle single notes" }
+    vibraphone:  { label: "вибрафон", text: "solo vibraphone, soft mallets, mellow single notes" }
+    celesta:     { label: "челеста", text: "solo celesta, soft magical single notes" }
+    kalimba:     { label: "калимба", text: "solo kalimba, delicate single notes" }
+    musicbox:    { label: "музыкальная шкатулка", text: "solo music box, delicate single notes" }
+    harpsichord: { label: "клавесин", text: "solo harpsichord, single-note melody, no chords" }
+    synth:       { label: "синтезатор", text: "one monophonic analog synthesizer voice, soft rounded tone, no pads, no arpeggiator" }
+    theremin:    { label: "терменвокс", text: "solo theremin, wavering eerie single line" }
+    saw:         { label: "пила", text: "solo musical saw played with a bow, wavering eerie tone" }
+    slideguitar: { label: "слайд-гитара", text: "solo dobro slide guitar, dusty single notes" }
+    rhodes:      { label: "электропиано", text: "solo Rhodes electric piano, warm mellow single notes" }
+    glockenspiel: { label: "колокольчики", text: "solo glockenspiel, soft mallets, light single notes" }
+    hurdygurdy:  { label: "колёсная лира", text: "solo hurdy-gurdy, medieval folk, gentle single melodic line" }
+  # Темп шоу задан bpm в base_config; слова здесь — характер фраз (быстрее — значит подвижнее, а не гонка).
   tempo:
-    slow:   { label: "медленно", text: "slow tempo" }
-    medium: { label: "умеренно", text: "moderate tempo" }
-    fast:   { label: "быстро", text: "fast tempo, driving rhythm" }
+    slow:   { label: "медленно", text: "very slow, long sustained notes, unhurried" }
+    medium: { label: "умеренно", text: "calm relaxed pace, unhurried phrasing" }
+    fast:   { label: "быстро", text: "gently moving, light steady pulse, not rushed" }
+
+# Пул записанных мелодий: по 5 на жанр, у каждой свой инструмент (настроение/энергия/темп/инструмент).
+# Играют с ручных кнопок жанров на пульте (повторное нажатие — следующая, с плавным переходом) и
+# служат резервом, если генератор недоступен (нет интернета). Файлы — sounds/pool/<жанр>/<n>-<инструмент>.flac,
+# создаются командой `python -m soundmaster make-music-pool` (ElevenLabs Music v2.5, ELEVENLABS_API_KEY;
+# `--engine lyria` — Lyria RealTime). В git не кладутся.
+music_pool:
+  # «настроение/энергия/темп/инструмент [| уточнение к промпту]». Раунд 4 (2026-10-21): ElevenLabs v2.5 по
+  # итогам слепого сравнения и исследования (docs/music-prompting.md): инструмент ниже или выше голоса,
+  # «тон и фактура» — тянущиеся ноты или мотив из 2–4 нот, петли по 30 с.
+  # 70% сцен — обычные современные, без особых эмоций (Иван), поэтому нейтральный фон — 15 разных
+  # инструментов в спокойном современном ключе; остальные жанры — по 4 настроения.
+  underscore:
+    - calm/low/slow/piano | high register, soft single notes, contemporary and light
+    - calm/low/slow/guitar | clean fingerpicked harmonics, modern indie
+    - happy/low/medium/ukulele | easygoing everyday, light plucked notes with pauses
+    - calm/low/slow/electric | warm clean tone, soft reverb, unhurried modern
+    - mysterious/low/slow/kalimba | quietly curious, distant
+    - playful/low/medium/marimba | light everyday bounce, low register, soft mallets
+    - calm/low/slow/vibraphone | relaxed contemporary, soft mallets, long decay
+    - nostalgic/low/slow/rhodes | warm single notes, gentle and thoughtful
+    - tender/low/slow/harp | high register, delicate
+    - happy/low/medium/mandolin | light and friendly, soft plucked single notes
+    - calm/low/slow/cello | lowest register, long soft held notes
+    - playful/low/medium/pizzicato | light everyday curiosity, high register
+    - calm/low/slow/glockenspiel | soft, sparse, airy
+    - calm/low/slow/synth | soft warm analog tone, modern lo-fi feel, high register
+    - tender/low/slow/celesta | quiet and light, everyday warmth
+  drama:
+    - sad/low/slow/cello | low register, long sustained bowed notes, slowly descending
+    - tender/low/slow/piano | high register, single notes with long pauses
+    - anxious/low/slow/violin | very high register, soft held harmonics
+    - nostalgic/low/slow/clarinet | low chalumeau register, soft and breathy, bittersweet
+  comedy:
+    - playful/low/medium/bassoon | low register, short detached notes, clumsy but gentle
+    - absurd/low/medium/clarinet | low register, short playful staccato with rests
+    - playful/low/slow/ukulele | hesitant short phrases, awkward pauses
+    - happy/low/medium/pizzicato | high register, light tiptoeing
+  noir:
+    - mysterious/low/slow/saxophone | 1940s film noir, smoky blue notes, long breaths
+    - tense/low/slow/doublebass | low slow walking pizzicato, sparse
+    - nostalgic/low/slow/trumpet | muted, distant, smoky
+    - ominous/low/slow/vibraphone | dark, slow, long decay
+  thriller:
+    - anxious/low/slow/cello | low register, slow repeating two-note ostinato
+    - tense/low/slow/violin | very high register, quiet held harmonics, slight dissonance
+    - ominous/low/slow/synth | low soft pulse, cold
+    - mysterious/low/slow/piano | lowest register, isolated notes, wide gaps
+  horror:
+    - ominous/low/slow/saw | wavering eerie long notes
+    - ominous/low/slow/piano | lowest register, isolated notes, wide gaps
+    - mysterious/low/slow/musicbox | creepy childlike lullaby, slightly detuned
+    - tense/low/slow/cello | low register, sul ponticello, whispering bow
+  romance:
+    - tender/low/slow/piano | high register, single notes, warm and intimate
+    - tender/low/slow/guitar | nylon strings, soft fingerpicked single notes
+    - nostalgic/low/slow/harp | high register, dreamy
+    - sad/low/slow/violin | high register, soft, parting
+  western:
+    - sad/low/slow/harmonica | lonesome, single breathy notes, long pauses
+    - nostalgic/low/slow/slideguitar | sunset, dusty and slow
+    - tense/low/slow/guitar | low bass strings, sparse, before a showdown
+    - happy/low/medium/banjo | relaxed saloon, light plucked notes
+  action:
+    - tense/low/medium/cello | low register, steady repeating ostinato, chase
+    - anxious/low/medium/synth | low soft pulse, urgent but quiet
+    - playful/low/medium/pizzicato | hurried light plucked notes
+    - tense/low/medium/doublebass | low pizzicato, steady driving pulse
+  fantasy:
+    - calm/low/slow/lute | wandering travel, gentle plucked folk motif
+    - mysterious/low/slow/harp | high register, magical, sparse
+    - happy/low/medium/hurdygurdy | cosy tavern, gentle and friendly
+    - mysterious/low/slow/flute | wooden flute, low breathy register, ancient
+  scifi:
+    - mysterious/low/slow/theremin | high register, slow gliding long notes
+    - calm/low/slow/synth | space, high soft sine tone, weightless
+    - anxious/low/slow/synth | cold technology, low quiet pulse
+    - calm/low/slow/celesta | wonder, high and sparse
+  cartoon:
+    - playful/low/medium/glockenspiel | light cheerful phrase with rests
+    - mysterious/low/slow/pizzicato | sneaking, tiptoeing
+    - happy/low/medium/marimba | bouncy, soft mallets
+    - absurd/low/medium/clarinet | low register, silly staccato
+  lounge:
+    - calm/low/slow/piano | relaxed jazz, single notes, high register
+    - tender/low/slow/vibraphone | soft late-night jazz, long decay
+    - nostalgic/low/slow/saxophone | low register, soft and breathy, late evening
+    - calm/low/slow/doublebass | slow relaxed walking pizzicato
+  period:
+    - happy/low/medium/harpsichord | courtly reception, light minuet motif
+    - mysterious/low/slow/lute | palace intrigue, sparse
+    - sad/low/slow/violin | baroque lament, high register, soft
+    - triumphant/low/slow/horn | solemn, distant, soft
+  folk:
+    - happy/low/medium/accordion | cheerful village, soft bellows
+    - playful/low/medium/balalaika | sly and light
+    - sad/low/slow/accordion | wistful longing, slow
+    - calm/low/slow/mandolin | cosy, soft tremolo
+  epic:
+    - triumphant/low/slow/horn | noble, distant, soft
+    - sad/low/slow/cello | loss, low register, long held notes
+    - tense/low/slow/cello | before the battle, low steady ostinato
+    - nostalgic/low/slow/flute | ancient oath, low breathy register
+  electronic:
+    - calm/low/medium/synth | late night, soft
+    - mysterious/low/medium/synth | cold, hypnotic
+    - happy/low/medium/synth | gentle drive
+    - nostalgic/low/medium/synth | dreamy

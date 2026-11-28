@@ -93,6 +93,7 @@ class Controller:
         scene_cut_mode: str = "SUGGEST",
         scene_cut_music: str = "stop",
         scene_cut_cooldown: float = 10.0,
+        scene_cast_mode: str = "OFF",
         music_mode: str = "SUGGEST",
         music_min_hold: float = 30.0,
         music_first_hold: float = 10.0,
@@ -110,9 +111,11 @@ class Controller:
         self.dismissed: dict[str, float] = {}  # target → когда техник отклонил (в этой сцене)
         self.scene_end_count = 0
         self.scene_end_pause_until = 0.0
-        self.scene_cut_mode = scene_cut_mode.upper()  # OFF | SUGGEST | AUTO
+        self.scene_cut_mode = _scene_cut_mode(scene_cut_mode)  # OFF | SUGGEST | AUTO
         self.scene_cut_music = scene_cut_music  # stop | keep
         self.scene_cut_cooldown = scene_cut_cooldown
+        # Смена сцены по составу актёров (media/stagecast.py): опустела, вернулись, вошёл новый.
+        self.scene_cast_mode = _scene_cut_mode(scene_cast_mode)  # OFF | SUGGEST | AUTO
         # Музыка от AI: SUGGEST — подсказка человеку; AUTO — включается сама (решение команды:
         # музыка автоматическая, эффекты — пока подсказки). min_hold — сколько секунд держать выбор
         # в сцене, прежде чем AI сможет его сменить (чтобы фон не «прыгал» от реплики к реплике).
@@ -135,8 +138,42 @@ class Controller:
         self.new_scene_listeners: list = []  # вызываются с (scene_id, source) — например, сброс контекста AI
         self._ids = itertools.count(1)
         self.state.t_scene_start = clock.now()
+        self._before_cut: dict | None = None  # что звучало до смены сцены по камере — для «Зря сменила»
 
     # ---- вспомогательное ---------------------------------------------------------------
+    def set_scene_cut_mode(self, mode: str) -> str:
+        """Режим «монтажа» с пульта. Неизвестный режим — ошибка, а не молчаливое «как SUGGEST»."""
+        self.scene_cut_mode = _scene_cut_mode(mode)
+        self.journal.write("operator", action="scene_cut_mode", mode=self.scene_cut_mode)
+        return self.scene_cut_mode
+
+    def _music_owners(self, channel: str) -> list[str]:
+        """Чьи выборы на канале: играющий, ждущий буфера генератора и ждущий загрузки записи.
+
+        Ручной выбор, который ещё грузится, — уже выбор человека: AI его не перебивает.
+        """
+        m = self.music
+        owners = []
+        pend = m._pending.get(channel)
+        if pend:
+            owners.append(pend[1])
+        if m._pool_pending and m._pool_pending[0].channel == channel:
+            owners.append(m._pool_pending[1])
+        a = m.active.get(channel)
+        if a:
+            owners.append(a.owner)
+        return owners
+
+    def _auto_fire_block(self, effect) -> str | None:
+        """Почему взведённое AI не может сыграть само прямо сейчас (None — может)."""
+        if effect.mode != "AUTO":
+            return "mode_suggest"
+        if not self.state.automation_enabled:
+            return "automation_off"
+        if not self.clean_actor_feed:
+            return "no_clean_actor_feed"
+        return None
+
     @property
     def limits(self):
         return self.registry.limits
@@ -196,6 +233,13 @@ class Controller:
         self.journal.write("operator", action="music", state=state_id, result=result)
         return result
 
+    def manual_pool(self, genre: str) -> str:
+        """Кнопка жанра: следующая записанная мелодия жанра. AI не перебивает её до новой сцены."""
+        self._drop_suggestions(kind="music")
+        result = self.music.play_pool(genre, owner="manual")
+        self.journal.write("operator", action="pool", genre=genre, result=result)
+        return result
+
     def confirm(self, suggestion_id: int) -> Decision:
         s = self.state.suggestions.pop(suggestion_id, None)
         now = self.clock.now()
@@ -236,7 +280,18 @@ class Controller:
             self.scene_end_pause_until = now + float(self.limits.scene_end["pause_after_dismiss"])
         return self._log(Decision("dismissed", s.target, suggestion_id=s.id), "manual", "dismiss")
 
+    UNDO_CUT_WINDOW = 90.0  # с: столько после автоматической смены сцены её можно отменить («Зря сменила»)
+
     def new_scene(self, hint: str = "", keep_music: bool = False, source: str = "manual") -> int:
+        if source != "manual":
+            # смена сцены по камере — запоминаем, что звучало, чтобы «Зря сменила» вернула это
+            cur = self.music.current("music")
+            self._before_cut = {"t": self.clock.now(), "scene_id": self.state.scene_id, "source": source,
+                                "state": cur, "owner": (self.music.active.get("music").owner
+                                                        if self.music.active.get("music") else None),
+                                "music_t_set": self.music_t_set, "music_picks": self.music_picks}
+        else:
+            self._before_cut = None
         self.state.scene_id += 1
         self.state.scene_hint = hint
         self.state.t_scene_start = self.clock.now()
@@ -246,16 +301,15 @@ class Controller:
         self.dismissed.clear()
         self.scene_end_count = 0
         self.scene_end_pause_until = 0.0
+        if keep_music or not self.state.automation_enabled:
+            self.music.release_dip()
         if not keep_music:
             self.music_t_set = None
             self.music_picks = 0
-            neutral = (self.scene_cut_music == "neutral" and self.music_neutral is not None
-                       and self.registry.vocabulary is not None
-                       and self.music_mode == "AUTO" and self.state.automation_enabled)
-            if neutral:
-                # Атмосфера прошлого места гаснет, музыка — плавно в нейтральную (без паузы).
-                self.music.stop("ambience")
-                self.music.set_style(self.music_neutral, owner="system")
+            if not self.state.automation_enabled:
+                pass  # ручное управление: музыку и атмосферу ведёт человек, новая сцена их не трогает
+            elif self.scene_cut_music == "neutral" and self.start_neutral_music(cut=True):
+                pass  # атмосфера прошлого места погасла, музыка плавно уходит в нейтральную (без паузы)
             else:
                 self.music.stop_all()
         self.engine.mixer.stop(owner="ai", fade=0.3)
@@ -264,6 +318,36 @@ class Controller:
         for cb in self.new_scene_listeners:
             cb(self.state.scene_id, source)
         return self.state.scene_id
+
+    def undo_scene_cut(self) -> Decision:
+        """«Зря сменила»: камера сменила сцену, а монтажа не было. Возвращает прежнюю музыку и пишет отметку
+        в журнал (по ней ложные срабатывания разбираются и модель дообучается). Номер сцены остаётся."""
+        b = self._before_cut
+        now = self.clock.now()
+        if not b or now - b["t"] > self.UNDO_CUT_WINDOW:
+            return self._log(Decision("blocked", "new_scene", "nothing_to_undo"), "manual", "undo_scene_cut")
+        self._before_cut = None
+        self.journal.write("operator", action="false_cut", scene_id=self.state.scene_id, cut_t=round(b["t"], 3),
+                           cut_source=b["source"], seconds_after=round(now - b["t"], 1))
+        self.music.release_dip()
+        if b["state"] is not None:
+            self.music.play_state(b["state"], owner=b["owner"] or "ai")
+            self.music_t_set, self.music_picks = b["music_t_set"], b["music_picks"]
+        return self._log(Decision("confirmed", "undo_scene_cut"), "manual", "undo_scene_cut")
+
+    def start_neutral_music(self, cut: bool = False) -> bool:
+        """Нейтральная музыка, пока модель не поняла сцену: в начале шоу и после «монтажа» (cut).
+
+        Только если музыка автоматическая и словарь/нейтральный стиль заданы. False — не включали.
+        """
+        if not (self.music_neutral is not None and self.registry.vocabulary is not None
+                and self.music_mode == "AUTO" and self.state.automation_enabled):
+            return False
+        self.music.stop("ambience")
+        self.music.set_style(self.music_neutral, owner="system", cut=cut)
+        self.journal.write("system", action="neutral_music", scene_id=self.state.scene_id,
+                           style=self.music_neutral.id)
+        return True
 
     def set_scene_hint(self, hint: str) -> None:
         self.state.scene_hint = hint
@@ -290,6 +374,81 @@ class Controller:
         s = self._suggest("new_scene", "new_scene", f"{source}: проход перед сценой", None, None, ttl=6.0)
         why = "mode_suggest" if self.scene_cut_mode != "AUTO" else "automation_off"
         return log(Decision("suggested", "new_scene", why, s.id))
+
+    def scene_cut_dip(self, source: str, confidence: float = 0.0, t_signal: float | None = None) -> Decision:
+        """Первый шаг: похоже на «монтаж», но модель не уверена — музыка приглушается (обратимо),
+        решение — через несколько секунд (scene_cut или scene_cut_reject). В SUGGEST — сразу подсказка."""
+        now = self.clock.now()
+        extra = {"confidence": round(confidence, 2), "t_signal": None if t_signal is None else round(t_signal, 3),
+                 "mode": self.scene_cut_mode}
+
+        def log(d: Decision) -> Decision:
+            return self._log(d, source, "scene_cut_dip", **extra)
+
+        if self.scene_cut_mode == "OFF":
+            return log(Decision("blocked", "new_scene", "mode_off"))
+        if now - self.state.t_scene_start < self.scene_cut_cooldown:
+            return log(Decision("deduped", "new_scene", "scene_just_started"))
+        if self.scene_cut_mode == "AUTO" and self.state.automation_enabled:
+            if self.scene_cut_music == "keep" or not self.music.hold_dip():
+                return log(Decision("deduped", "new_scene", "no_music_to_dip"))
+            return log(Decision("dipped", "new_scene"))
+        return self.scene_cut(source, confidence, t_signal)
+
+    # ---- смена сцены по составу актёров (docs/scene-cast-plan.md) --------------------------
+    # Свой вход, без паузы scene_cut.cooldown для приглушения и возврата: сцену после самомонтажа
+    # может опустошить и флешбэк короче 10 с. Паузу «один монтаж — одна смена» держит StageCast.
+    def set_scene_cast_mode(self, mode: str) -> str:
+        self.scene_cast_mode = _scene_cut_mode(mode)
+        self.journal.write("operator", action="scene_cast_mode", mode=self.scene_cast_mode)
+        return self.scene_cast_mode
+
+    def scene_cast_dip(self, source: str, t_signal: float | None = None) -> Decision:
+        """Сцена опустела (или затемнение): музыка приглушается, обратимо (вернутся — scene_cast_back,
+        войдёт новый — scene_cast_cut, никто — director сам вернёт через 10 с)."""
+        extra = {"t_signal": None if t_signal is None else round(t_signal, 3), "mode": self.scene_cast_mode}
+        if self.scene_cast_mode != "AUTO" or not self.state.automation_enabled:
+            why = "mode_off" if self.scene_cast_mode == "OFF" else "mode_suggest" if self.scene_cast_mode != "AUTO" \
+                else "automation_off"
+            return self._log(Decision("blocked", "new_scene", why), source, "scene_cast_dip", **extra)
+        if self.scene_cut_music == "keep" or not self.music.hold_dip():
+            return self._log(Decision("deduped", "new_scene", "no_music_to_dip"), source, "scene_cast_dip", **extra)
+        return self._log(Decision("dipped", "new_scene"), source, "scene_cast_dip", **extra)
+
+    def scene_cast_back(self, source: str) -> Decision:
+        """Вернулся кто-то из состава сцены: это был разрыв трека или выход за кулисы — музыка возвращается."""
+        dipped = self.music.dipped
+        self.music.release_dip()
+        return self._log(Decision("rejected" if dipped else "deduped", "new_scene", None if dipped else "no_dip"),
+                         source, "scene_cast_back")
+
+    def scene_cast_cut(self, source: str, t_signal: float | None = None) -> Decision:
+        """Новая сцена по составу: самомонтаж, смена компании целиком, затемнение. «Зря сменила» работает и тут."""
+        now = self.clock.now()
+        extra = {"t_signal": None if t_signal is None else round(t_signal, 3), "mode": self.scene_cast_mode}
+
+        def log(d: Decision) -> Decision:
+            return self._log(d, source, "scene_cast_cut", **extra)
+
+        if self.scene_cast_mode == "OFF":
+            return log(Decision("blocked", "new_scene", "mode_off"))
+        if now - self.state.t_scene_start < self.scene_cut_cooldown:
+            return log(Decision("deduped", "new_scene", "scene_just_started"))
+        if any(s.kind == "new_scene" for s in self.state.suggestions.values()):
+            return log(Decision("deduped", "new_scene", "already_suggested"))
+        if self.scene_cast_mode == "AUTO" and self.state.automation_enabled:
+            self.new_scene(keep_music=self.scene_cut_music == "keep", source=source)
+            return log(Decision("started", "new_scene"))
+        s = self._suggest("new_scene", "new_scene", f"{source}: сменился состав на сцене", None, None, ttl=6.0)
+        return log(Decision("suggested", "new_scene", "mode_suggest" if self.scene_cast_mode != "AUTO"
+                            else "automation_off", s.id))
+
+    def scene_cut_reject(self, source: str, confidence: float = 0.0) -> Decision:
+        """Второй шаг: проверка не подтвердила «монтаж» — музыка возвращается."""
+        dipped = self.music.dipped
+        self.music.release_dip()
+        return self._log(Decision("rejected" if dipped else "deduped", "new_scene", None if dipped else "no_dip"),
+                         source, "scene_cut_reject", confidence=round(confidence, 2))
 
     # ---- взведение и срабатывание синхронных эффектов -----------------------------------
     def _disarm(self, why: str) -> None:
@@ -329,7 +488,8 @@ class Controller:
         if a:
             self._disarm(f"replaced_by:{effect_id}")
         ttl = min(timeout or effect.max_arm_timeout, effect.max_arm_timeout)
-        shadow = source != "manual" and (effect.mode != "AUTO" or not self.state.automation_enabled)
+        # Без чистого звука актёров (только рекордер) автозапуск эффектов закрыт — как в ai_effect.
+        shadow = source != "manual" and self._auto_fire_block(effect) is not None
         self.state.armed = Armed(effect_id, source, effect.arm_triggers, self.state.scene_id, now, now + ttl,
                                  shadow, reason, request_id)
         return log(Decision("armed", effect_id, "shadow" if shadow else None))
@@ -360,7 +520,16 @@ class Controller:
         if trigger == "operator":
             vid = self._play(a.effect, "manual", "manual", {"request_id": a.request_id})
             return log(Decision("played", a.effect, voice_id=vid))
-        if a.shadow:
+        if a.source != "manual":
+            # Режим, автоматика и вход могли измениться после взведения: проверяем ещё раз.
+            if effect.mode == "OFF":
+                return log(Decision("blocked", a.effect, "mode_off"))
+            why = self._auto_fire_block(effect)
+            if why:
+                extra["why"] = why
+        else:
+            why = None
+        if a.shadow or why:
             # Теневой режим: что сыграло бы — в журнал; технику — короткая подсказка.
             s = self._suggest("effect", a.effect, f"сработало бы: {word or trigger}", None, a.request_id, ttl=2.0)
             return log(Decision("suggested", a.effect, "shadow", s.id))
@@ -369,6 +538,8 @@ class Controller:
 
     def set_automation(self, enabled: bool) -> None:
         self.state.automation_enabled = enabled
+        if not enabled:
+            self.music.release_dip()  # музыку ведёт человек: приглушение «ждём проверки монтажа» снимается
         self.journal.write("operator", action="automation", enabled=enabled)
 
     def stop_ai_sound(self) -> None:
@@ -378,10 +549,67 @@ class Controller:
         if self.state.armed:
             self._disarm("stop_ai")
         self.engine.mixer.stop(owner="ai", fade=0.3)
-        for ch, a in list(self.music.active.items()):
-            if a.owner == "ai":
-                self.music.stop(ch)
+        m = self.music
+        channels = set(m.active) | set(m._pending)
+        if m._pool_pending:
+            channels.add(m._pool_pending[0].channel)
+        for ch in channels:
+            self._cancel_ai_music(ch)
         self.journal.write("operator", action="stop_ai_sound")
+
+    def _cancel_ai_music(self, ch: str) -> None:
+        """Остановить на канале всё от AI/системы — и играющее, и ждущее буфера или загрузки записи.
+
+        Ручной выбор человека (играющий или ещё грузящийся) остаётся.
+        """
+        m = self.music
+        auto = ("ai", "system")
+        pend = m._pending.get(ch)
+        pool = m._pool_pending if m._pool_pending and m._pool_pending[0].channel == ch else None
+        act = m.active.get(ch)
+        owners = self._music_owners(ch)
+        if not any(o in auto for o in owners):
+            return
+        if "manual" not in owners:
+            m.stop(ch)
+            return
+        # На канале есть и ручное, и автоматическое: снимаем только автоматическое.
+        if pend and pend[1] in auto:
+            del m._pending[ch]
+            m._stop_generator()
+        if pool and pool[1] in auto:
+            m._pool_pending = None
+        if act and act.owner in auto:
+            if act.source == "generator" and ch not in m._pending:
+                m._stop_generator()
+            m._fade_out_current(ch)
+
+    def release_music(self) -> bool:
+        """Вернуть музыку автоматике: модель заменит её, как только поймёт сцену (сразу, без ожидания)."""
+        m = self.music
+        released = False
+        pend = m._pending.get("music")
+        if pend and pend[1] == "manual":
+            m._pending["music"] = (pend[0], "system", pend[2])
+            released = True
+        if m._pool_pending and m._pool_pending[0].channel == "music" and m._pool_pending[1] == "manual":
+            m._pool_pending = (m._pool_pending[0], "system")
+            released = True
+        a = m.active.get("music")
+        if a and a.owner == "manual":
+            a.owner = "system"
+            released = True
+        if not released:
+            return False
+        self.music_t_set = None
+        self.music_picks = 0
+        cur = m.current("music")
+        self.journal.write("operator", action="release_music", state=cur.id if cur else None)
+        return True
+
+    def manual_stop_channel(self, channel: str) -> None:
+        self.music.stop(channel)
+        self.journal.write("operator", action="stop_channel", channel=channel)
 
     def stop_all(self) -> None:
         self.music.stop_all()
@@ -507,8 +735,7 @@ class Controller:
             return "already_playing"
         if any(s.target == target for s in self.state.suggestions.values()):
             return "already_suggested"
-        active = self.music.active.get(channel)
-        if active and active.owner == "manual":
+        if "manual" in self._music_owners(channel):
             return "manual_music"  # человек выбрал сам — AI не перебивает до новой сцены
         hold = self.music_first_hold if self.music_picks <= 1 else self.music_min_hold
         if (channel == "music" and chosen and self.music_t_set is not None
@@ -526,6 +753,8 @@ class Controller:
 
         if state_id not in self.registry.music_states:
             return log(Decision("blocked", state_id, "unknown_music_state"))
+        if not self.registry.music_states[state_id].ai:
+            return log(Decision("blocked", state_id, "manual_only"))
         channel = self.registry.music_states[state_id].channel
         why = self._music_gate(channel, state_id, scene_id=scene_id, connection_id=connection_id,
                                t_input_ref=t_input_ref)
@@ -559,6 +788,11 @@ class Controller:
         bad = vocab.validate(style)
         if bad:
             return log(Decision("blocked", style.id, bad))
+        kept = self.scene_instrument()
+        if kept is not None and style.instrument != kept:
+            # Состав выбран на сцену: поворот меняет настроение/энергию, а не инструменты.
+            extra["asked_instrument"] = style.instrument
+            style = MusicStyle(style.genre, style.mood, style.energy, style.tempo, kept)
         target = f"style:{style.id}"
         why = self._music_gate("music", target, scene_id=scene_id, connection_id=connection_id,
                                t_input_ref=t_input_ref)
@@ -568,6 +802,10 @@ class Controller:
             return log(Decision("deduped", style.id, why))
         if why:
             return log(Decision("blocked", style.id, why))
+        prev = self.prev_scene_music()
+        if prev and prev.instrument == style.instrument and (style.instrument != "auto" or prev.genre == style.genre):
+            # Соседние сцены звучат по-разному: сольный инструмент (или жанр при auto) не повторяется.
+            return log(Decision("blocked", style.id, "same_as_prev_scene"))
         if self.music_mode != "AUTO" or not self.state.automation_enabled:
             # Подсказка хранит стиль как строку — при подтверждении он собирается заново.
             why_s = "background_suggest_only" if self.music_mode != "AUTO" else "automation_off"
@@ -579,6 +817,18 @@ class Controller:
         self.music_picks += 1
         self.music_history.append((self.state.scene_id, style.id))
         return log(Decision("started", style.id, "no_source" if result == "no_source" else None))
+
+    def scene_instrument(self) -> str | None:
+        """Состав, закреплённый за сценой: после первого выбора и его уточнения не меняется."""
+        if self.music_picks < 2:
+            return None
+        cur = [sid for scene, sid in self.music_history if scene == self.state.scene_id]
+        return MusicStyle.parse(cur[-1]).instrument if cur else None
+
+    def prev_scene_music(self) -> MusicStyle | None:
+        """Чем закончилась музыка прошлой сцены: соседние сцены не звучат одинаково."""
+        past = [sid for scene, sid in self.music_history if scene < self.state.scene_id]
+        return MusicStyle.parse(past[-1]) if past else None
 
     def ai_scene_end(self, *, scene_id: int, connection_id: int, request_id: str | None = None,
                      reason: str = "", confidence: str | None = None) -> Decision:
@@ -624,6 +874,8 @@ class Controller:
             "t": round(now, 2),
             "scene_id": self.state.scene_id,
             "scene_hint": self.state.scene_hint,
+            "scene_age": round(now - self.state.t_scene_start, 1),
+            "can_undo_cut": self._before_cut is not None and now - self._before_cut["t"] <= self.UNDO_CUT_WINDOW,
             "automation": self.state.automation_enabled,
             "clean_actor_feed": self.clean_actor_feed,
             "suggestions": [s.as_dict(now) for s in self.state.suggestions.values()],
@@ -633,7 +885,15 @@ class Controller:
                 "ttl": round(max(0.0, self.state.armed.t_expires - now), 1),
             },
             "scene_cut_mode": self.scene_cut_mode,
+            "scene_cast_mode": self.scene_cast_mode,
             "playing": [{"effect": e, "owner": o} for e, o in playing],
             "music": self.music.status(),
             "modes": {e.id: e.mode for e in self.registry.effects.values()},
         }
+
+
+def _scene_cut_mode(mode: str) -> str:
+    m = str(mode).upper()
+    if m not in ("OFF", "SUGGEST", "AUTO"):
+        raise ValueError(f"scene_cut mode: {mode} (OFF | SUGGEST | AUTO)")
+    return m

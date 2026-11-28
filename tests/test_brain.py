@@ -15,7 +15,9 @@ ROOT = Path(__file__).resolve().parent.parent
 
 
 def registry():
-    return load_registry(ROOT / "config" / "registry.yaml")
+    from conftest import with_test_music
+
+    return with_test_music(load_registry(ROOT / "config" / "registry.yaml"))
 
 
 async def serve(handler):
@@ -119,6 +121,55 @@ def test_http_error_is_reported_not_raised(monkeypatch):
     assert r.actions == [] and "429" in r.error
 
 
+def test_bad_json_after_200_keeps_cost(monkeypatch):
+    """Ответ оплачен (HTTP 200), но JSON негодный: ошибка в результате, расход не теряется."""
+    monkeypatch.setenv("OPENAI_API_KEY", "k")
+    replies = [
+        {"choices": [{"message": {"content": "{не json"}}],
+         "usage": {"prompt_tokens": 1000, "completion_tokens": 100}},
+        {"choices": [{"message": {"content": None, "refusal": "нельзя"}}],
+         "usage": {"prompt_tokens": 1000, "completion_tokens": 100}},
+    ]
+
+    async def handler(req):
+        return web.json_response(replies.pop(0))
+
+    async def main():
+        runner, base = await serve(handler)
+        b = OpenAIBrain(registry(), "gpt-5-mini", Prices(1.0, 0.0, 10.0))
+        b.URL = base + "/x"
+        out = [await b.decide("ctx", None), await b.decide("ctx", None)]
+        await b.close()
+        await runner.cleanup()
+        return out
+
+    for r in asyncio.run(main()):
+        assert r.actions == [] and r.error
+        assert r.usage.input_tokens == 1000 and r.usage.output_tokens == 100
+        assert abs(r.cost - (1000 * 1.0 + 100 * 10.0) / 1e6) < 1e-12
+
+
+def test_gemini_empty_candidates_keeps_cost(monkeypatch):
+    monkeypatch.setenv("GEMINI_API_KEY", "k")
+
+    async def handler(req):
+        return web.json_response({"promptFeedback": {"blockReason": "OTHER"},
+                                  "usageMetadata": {"promptTokenCount": 500}})
+
+    async def main():
+        runner, base = await serve(handler)
+        b = GeminiBrain(registry(), "gemini-flash", Prices(1.0, 0.0, 10.0))
+        b.URL = base + "/{model}"
+        r = await b.decide("ctx", None)
+        await b.close()
+        await runner.cleanup()
+        return r
+
+    r = asyncio.run(main())
+    assert r.error and "пустой ответ" in r.error
+    assert r.usage.input_tokens == 500 and abs(r.cost - 500 / 1e6) < 1e-12
+
+
 def test_missing_key_reported(monkeypatch):
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
     r = asyncio.run(OpenAIBrain(registry(), "m", Prices()).decide("ctx", None))
@@ -129,7 +180,7 @@ def test_schema_and_prompt():
     reg = registry()
     schema = openai_schema(reg)
     ids = schema["properties"]["actions"]["items"]["properties"]["id"]["enum"]
-    assert "doorbell" in ids and "restaurant" in ids and None in ids
+    assert "doorbell" in ids and "restaurant" not in ids and None in ids  # атмосфера — только вручную
     assert "scene_end" not in ids  # отбивка — отдельным типом действия, не как эффект
     # Со словарём музыка выбирается через music (жанр/настроение/…), а не id состояния-файла.
     assert "romantic" not in ids
@@ -203,3 +254,40 @@ def test_scheduler_budget_stops_requests(system, clock):
     asyncio.run(s.step())
     s.on_transcript(Transcript("два", 0, clock.now(), clock.now(), 0.1))
     assert s.stopped_by_budget and s.should_request() is None
+
+
+def test_prompt_frame_is_only_for_pantomime():
+    """Импровизация: место, роли, пол и костюмы — из реплик; кадр — только пантомима (Иван, 2026-11-28:
+    белый зал с картинами модель приняла за «галерею»)."""
+    from soundmaster.brain.prompt import SYSTEM_PROMPT
+
+    assert "ТОЛЬКО чтобы увидеть пантомиму" in SYSTEM_PROMPT
+    for word in ("стенах, картинах", "одежде, поле", "по РЕПЛИКАМ"):
+        assert word in SYSTEM_PROMPT
+    assert "место, персонажи, жанр. Пиши" not in SYSTEM_PROMPT  # старая формулировка заметки
+
+
+def test_context_lists_pool_when_generator_is_off(system, clock, tmp_path):
+    """Генератора нет (--music pool) — модель видит, что реально есть в пуле, и выбирает из этого
+    (2026-11-26: модель 12 раз просила фортепиано, а в нейтральном пуле оно одно)."""
+    from soundmaster.brain.providers import FakeBrain
+
+    make, engine, mixer, journal = system
+    c = make()
+    reg = c.registry
+    reg.sounds_dir = tmp_path
+    for t in reg.pool["noir"][:2] + reg.pool["underscore"][:3]:
+        (tmp_path / t.file).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / t.file).with_suffix(".mp3").write_bytes(b"")  # файлы из архива прослушки — .mp3
+    brain = FakeBrain(reg, rules=[])
+    s = BrainScheduler(brain, c, journal, clock, SchedulerConfig(min_interval=0))
+    ctx, _ = s.build_context()
+    assert "МУЗЫКА ИЗ ЗАПИСЕЙ" in ctx
+    line = next(x for x in ctx.splitlines() if x.strip().startswith("noir:"))
+    assert all(f"{t.style.instrument} ({t.style.mood})" in line for t in reg.pool["noir"][:2])
+    assert not any(x.strip().startswith("folk:") for x in ctx.splitlines())  # жанра без файлов нет в списке
+
+    class Gen:
+        healthy = True
+    c.music.generator, c.music.use_generator = Gen(), True  # генератор работает — список не нужен
+    assert "МУЗЫКА ИЗ ЗАПИСЕЙ" not in s.build_context()[0]

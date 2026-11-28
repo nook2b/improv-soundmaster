@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import queue
 import threading
 import time
@@ -27,7 +28,8 @@ from .fastrules import FastRules
 from .listener import ASR_RATE, Listener
 from .media.asr import ASRWorker, make_asr
 from .media.ffmpeg import CameraReader
-from .media.scenecut import SceneCutConfig, SceneCutDetector
+from .media.peoplecut import PeopleCutDetector, make_scenecut
+from .media.stagecast import StageBounds
 from .media.vad import EnergyVAD
 from .journal import Journal
 from .music.director import MusicDirector
@@ -66,6 +68,37 @@ def autonomy_kwargs(cfg: ShowConfig) -> dict[str, Any]:
     a = cfg.raw.get("autonomy") or {}
     return {"music_mode": str(a.get("music", "SUGGEST")), "music_min_hold": float(a.get("music_min_hold", 30)),
             "music_first_hold": float(a.get("music_first_hold", 10)), "music_neutral": a.get("music_neutral")}
+
+
+def apply_run_overrides(cfg: ShowConfig, *, asr: str | None = None, asr_model: str | None = None,
+                        brain: str | None = None, camera: str | None = None, music: str | None = None,
+                        output: str | None = None, zoom: float | None = None,
+                        center: str | None = None) -> None:
+    """Флаги командной строки поверх show.yaml — чтобы не править файл ради домашней проверки."""
+    if asr:
+        listen = cfg.raw.setdefault("listen", {})
+        listen["asr"] = asr
+        if asr_model:
+            listen[f"{asr}_model"] = asr_model
+    if brain:
+        cfg.raw.setdefault("brain", {})["provider"] = brain
+    if zoom or center:  # приближение камеры: --zoom 1.3, --center 0.5,0.6 (доли кадра)
+        video = cfg.raw.setdefault("video", {})
+        if zoom:
+            video["zoom"] = zoom
+        if center:
+            video["center"] = [float(v) for v in center.split(",")]
+    if output:  # часть имени устройства вывода (python -m soundmaster devices): наушники, колонка
+        cfg.raw.setdefault("output", {})["device"] = output
+    if music:  # pool — только записанный пул (без Lyria и интернета для музыки); lyria — генератор
+        m = cfg.raw.setdefault("music", {})
+        m["generator_enabled"] = music == "lyria"
+        if music == "pool":
+            m["generator"] = "none"  # без google-genai и GEMINI_API_KEY
+    if camera:
+        video = cfg.raw.setdefault("video", {})
+        video["enabled"] = True
+        video["camera"] = camera
 
 
 def load_show_config(path: str | Path) -> ShowConfig:
@@ -115,8 +148,9 @@ class InputMonitor:
 
 class App:
     def __init__(self, config_path: str | Path, *, null_audio: bool = False, no_input: bool = False,
-                 input_profile: str | None = None):
+                 input_profile: str | None = None, overrides: dict[str, Any] | None = None):
         self.cfg = load_show_config(config_path)
+        apply_run_overrides(self.cfg, **(overrides or {}))
         self.clock = Clock()
         self.show_id = datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
 
@@ -146,6 +180,7 @@ class App:
                                      scene_cut_mode=str(sc.get("mode", "SUGGEST")),
                                      scene_cut_music=str(sc.get("music", "stop")),
                                      scene_cut_cooldown=float(sc.get("cooldown", 10)),
+                                     scene_cast_mode=str((self.cfg.raw.get("scene_cast") or {}).get("mode", "AUTO")),
                                      **autonomy_kwargs(self.cfg))
         self._build_listener(null_audio)
 
@@ -189,19 +224,39 @@ class App:
         if brain:
             self.scheduler = BrainScheduler(brain, self.controller, self.journal, self.clock,
                                             SchedulerConfig.from_dict(bcfg))
-        scenecut = (SceneCutDetector(SceneCutConfig.from_dict(sc.get("detector")))
-                    if video_on and str(sc.get("mode", "SUGGEST")).upper() != "OFF" else None)
+        # Детектор строится при любой камере: режим OFF/SUGGEST/AUTO проверяет контроллер,
+        # и включённый с пульта «монтаж» начинает работать сразу.
+        scenecut = (make_scenecut(sc, lambda: self.controller.state.t_scene_start,
+                                  self.cfg.raw.get("scene_cast") or {}, self.load_stage_bounds())
+                    if video_on else None)
         self.listener = Listener(
             self.controller, self.journal, self.clock, None,
             vad=EnergyVAD(ASR_RATE, **(listen.get("vad") or {})),
             asr_worker=ASRWorker(asr, self.clock, lambda tr: None) if asr else None,
-            rules=FastRules(self.registry), scheduler=self.scheduler, scenecut=scenecut,
+            rules=FastRules(self.registry), scheduler=self.scheduler, scenecut=scenecut, threaded_cut=True,
         )
         if video_on:
+            # приближение камеры: флаг --zoom / show.yaml, иначе — последнее, выставленное на пульте
+            view = {"zoom": 1.0, "center": [0.5, 0.5]}
+            try:
+                view.update(json.loads(self.camera_view_path.read_text(encoding="utf-8")))
+            except (OSError, ValueError):
+                pass
+            if "zoom" in vcfg:
+                view["zoom"] = vcfg["zoom"]
+            if "center" in vcfg:
+                view["center"] = vcfg["center"]
             self.camera = CameraReader(str(vcfg.get("camera", "0")), float(vcfg.get("fps", 5)),
                                        int(vcfg.get("width", 640)), int(vcfg.get("height", 360)),
                                        self.listener.feed_frame, self.clock,
-                                       capture_size=str(vcfg.get("capture_size", "1280x720")))
+                                       capture_size=str(vcfg.get("capture_size", "1280x720")),
+                                       zoom=float(view["zoom"]),
+                                       center=(float(view["center"][0]), float(view["center"][1])),
+                                       record=(self.run_dir / "camera.mkv"
+                                               if self.recorder and vcfg.get("record", True) else None))
+            if isinstance(scenecut, PeopleCutDetector):
+                cam = self.camera
+                scenecut.view = lambda: (cam.zoom, cam.center[0], cam.center[1])  # граница сцены — во всём кадре
 
     def attach_loop(self, loop) -> list:
         """Запуск слуха внутри asyncio-цикла пульта. Возвращает фоновые задачи."""
@@ -215,6 +270,14 @@ class App:
                     self.camera.start()
                 except Exception as e:  # noqa: BLE001
                     self.camera.error = f"{type(e).__name__}: {e}"
+                # приближение и граница сцены — в журнал с первого кадра: по ним запись разбирается так,
+                # как её видела YOLO (раньше в журнал шли только изменения с пульта)
+                self.journal.write("system", action="camera_view", zoom=round(self.camera.zoom, 2),
+                                   center=[round(v, 3) for v in self.camera.center],
+                                   stage=self.stage_bounds.to_dict() if self.stage_bounds else None)
+                if self.camera.record is not None:
+                    # момент начала записи камеры на часах журнала — чтобы сопоставить видео и решения
+                    self.journal.write("camera_record", file=self.camera.record.name, t=self.camera.t_record_start)
         if self.scheduler:
             tasks.append(loop.create_task(self.scheduler.run()))
         self.journal.write("listen", asr=self.listener.asr_worker.asr.name
@@ -226,6 +289,8 @@ class App:
     async def detach_loop(self) -> None:
         if self.camera:
             self.camera.stop()
+        if self.listener and self.listener.cut_worker:
+            self.listener.cut_worker.stop()
         if self.listener and self.listener.asr_worker:
             self.listener.asr_worker.stop()
         if self.scheduler:
@@ -239,6 +304,8 @@ class App:
         self.output.start()
         self.journal.write("output", latency=getattr(self.output, "output_latency", None),
                            sample_rate=self.mixer.sample_rate)
+        # Первая сцена тоже не в тишине: нейтральная музыка, пока модель не поймёт сцену.
+        self.controller.start_neutral_music()
         if self.input_enabled:
             # Ошибка входа не должна ронять ручной пульт: звук в зал важнее записи.
             try:
@@ -265,6 +332,56 @@ class App:
         self.journal.write("stop")
         self.journal.close()
 
+    @property
+    def camera_view_path(self) -> Path:
+        """Последнее приближение камеры с пульта (локально, не в git)."""
+        return self.cfg.rel("camera_view.json")
+
+    @property
+    def stage_bounds_path(self) -> Path:
+        """Граница сцены с пульта (локально, не в git): своя на каждой площадке."""
+        return self.cfg.rel("stage_bounds.json")
+
+    @property
+    def stage_cast(self):
+        det = self.listener.scenecut if self.listener else None
+        return det.cast if isinstance(det, PeopleCutDetector) else None
+
+    @property
+    def stage_bounds(self) -> StageBounds | None:
+        return self.stage_cast.bounds if self.stage_cast else None
+
+    def load_stage_bounds(self) -> StageBounds:
+        try:
+            return StageBounds.from_dict(json.loads(self.stage_bounds_path.read_text(encoding="utf-8")))
+        except (OSError, ValueError, TypeError):
+            return StageBounds()  # не задана или испорчена — весь кадр
+
+    def set_stage_bounds(self, d: dict[str, Any]) -> dict[str, Any]:
+        cast = self.stage_cast
+        if cast is None:
+            raise ValueError("состав сцены не работает: нет камеры или YOLO")
+        bounds = StageBounds.from_dict(d)  # неверная граница → ошибка на пульт
+        cast.bounds = bounds  # поток YOLO берёт новую целиком со следующего кадра
+        try:
+            self.stage_bounds_path.write_text(json.dumps(bounds.to_dict()), encoding="utf-8")
+        except OSError:
+            pass  # не сохранилось — работает до перезапуска
+        self.journal.write("operator", action="stage_bounds", **bounds.to_dict())
+        return bounds.to_dict()
+
+    def set_camera_view(self, zoom: float, cx: float, cy: float) -> dict[str, Any]:
+        if not self.camera:
+            raise ValueError("камера не включена")
+        self.camera.set_view(zoom, cx, cy)
+        view = {"zoom": round(self.camera.zoom, 2), "center": [round(v, 3) for v in self.camera.center]}
+        try:
+            self.camera_view_path.write_text(json.dumps(view), encoding="utf-8")
+        except OSError:
+            pass  # не сохранилось — работает до перезапуска
+        self.journal.write("operator", action="camera_view", **view)
+        return view
+
     def status(self) -> dict[str, Any]:
         s = self.controller.snapshot()
         s["input"] = {
@@ -274,8 +391,13 @@ class App:
             "overflows": self.capture.overflows if self.capture else 0,
             "error": self.input_error,
         }
+        # ошибки внутри аудио-callback копятся там без журнала (callback не должен блокироваться) — пишем отсюда
+        errors, last = self.output.take_error() if hasattr(self.output, "take_error") else (0, None)
+        if last:
+            self.journal.write("output_error", count=errors, error=last)
         s["output"] = {"xruns": self.output.xruns, "limited_blocks": self.mixer.limited_blocks,
-                       "latency_ms": round(1000 * float(getattr(self.output, "output_latency", 0.0)), 1)}
+                       "latency_ms": round(1000 * float(getattr(self.output, "output_latency", 0.0)), 1),
+                       "render_errors": errors}
         s["recording"] = str(self.run_dir) if self.recorder else None
         s["listen"] = {
             "enabled": self.listener is not None,
@@ -286,6 +408,16 @@ class App:
             "error": self.listen_error or (self.listener.asr_worker.last_error
                                            if self.listener and self.listener.asr_worker else None),
             "camera_error": self.camera.error if self.camera else None,
+            "scene_cut_detector": getattr(self.listener.scenecut, "kind", "pixel")
+            if self.listener and self.listener.scenecut else None,
+            "scene_cut_error": getattr(self.listener.scenecut, "error", None) if self.listener else None,
+            "scene_cut_last": self.listener.last_cut if self.listener else None,
+            "scene_cast": ({**self.stage_cast.status(), "last": self.listener.last_cast}
+                           if self.stage_cast and self.listener else None),
+            "stage_bounds": self.stage_bounds.to_dict() if self.stage_bounds else None,
+            "camera": bool(self.camera),
+            "camera_view": {"zoom": round(self.camera.zoom, 2), "center": list(self.camera.center)}
+            if self.camera else None,
             "brain": self.scheduler.status() if self.scheduler else None,
         }
         return s
@@ -301,6 +433,11 @@ class App:
                 {"id": m.id, "label": m.label, "hotkey": m.hotkey, "channel": m.channel,
                  "has_file": bool(m.file and m.file in self.engine.sounds), "has_generator": bool(m.generator)}
                 for m in self.registry.music_states.values()
+            ],
+            "pool": [
+                {"genre": g, "label": self.registry.vocabulary.genres[g].label if self.registry.vocabulary else g,
+                 "total": len(tracks), "available": len(self.music.pool_tracks(g))}
+                for g, tracks in self.registry.pool.items()
             ],
             "missing": self.load_report.missing if self.load_report else [],
             "errors": self.load_report.errors if self.load_report else [],

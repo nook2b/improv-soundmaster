@@ -147,3 +147,192 @@ def test_live_listening_path(tmp_path):
         assert ("suggest_sfx", "doorbell", "suggested") in calls
     finally:
         app.stop()
+
+
+def test_run_flags_override_show_yaml():
+    from soundmaster.app import apply_run_overrides, load_show_config
+
+    cfg = load_show_config(ROOT / "config" / "show.yaml")
+    apply_run_overrides(cfg, asr="faster", asr_model="large-v3-turbo", brain="openai", camera="Logitech BRIO")
+    assert cfg.raw["listen"]["asr"] == "faster" and cfg.raw["listen"]["faster_model"] == "large-v3-turbo"
+    assert cfg.raw["brain"]["provider"] == "openai"
+    assert cfg.raw["video"] == {**cfg.raw["video"], "enabled": True, "camera": "Logitech BRIO"}
+
+
+def test_panel_genre_button_plays_pool(tmp_path):
+    import numpy as np
+    import soundfile
+
+    app = make_app(tmp_path)
+    for t in app.registry.pool["noir"]:
+        p = app.registry.sounds_dir / t.file
+        p.parent.mkdir(parents=True, exist_ok=True)
+        soundfile.write(str(p), np.full((48000, 2), 0.05, np.float32), 48000, format="FLAC")
+    app.start()
+    try:
+        lib = app.describe_library()
+        noir = next(g for g in lib["pool"] if g["genre"] == "noir")
+        assert noir["available"] == noir["total"] == len(app.registry.pool["noir"])
+        assert next(g for g in lib["pool"] if g["genre"] == "folk")["available"] == 0
+        assert handle_command(app, {"cmd": "pool", "genre": "noir"})["result"] in ("pool", "pool_loading")
+        t0 = time.time()
+        while (not app.status()["music"]["active"].get("music", {}).get("state", "").startswith("pool:noir/")
+               and time.time() - t0 < 5):
+            app.controller.tick()
+            time.sleep(0.02)
+        cur = app.status()["music"]["active"]["music"]
+        n = cur["state"].removeprefix("pool:noir/")  # мелодия случайная (без повторов)
+        assert cur["state"].startswith("pool:noir/") and f"{n}/{noir['total']}" in cur["label"]
+        assert handle_command(app, {"cmd": "pool", "genre": "folk"})["result"] == "no_pool"
+    finally:
+        app.stop()
+
+
+def test_scene_cut_detector_built_even_when_mode_off(tmp_path):
+    """«Монтаж» можно включить с пульта: детектор есть при любой камере, режим проверяет контроллер."""
+    app = make_app(tmp_path)
+    app.cfg.raw["video"] = {"enabled": True, "camera": "0"}
+    app.cfg.raw["scene_cut"] = {**(app.cfg.raw.get("scene_cut") or {}), "mode": "OFF"}
+    app._build_listener(null_audio=False)
+    assert app.listener is not None and app.listener.scenecut is not None
+    assert "error" in _safe(app, {"cmd": "scene_cut_mode", "mode": "ON"})
+    assert handle_command(app, {"cmd": "scene_cut_mode", "mode": "auto"})["result"] == "AUTO"
+    app.journal.close()
+
+
+def _safe(app, msg):
+    try:
+        return handle_command(app, msg) or {}
+    except ValueError as e:
+        return {"error": str(e)}
+
+
+def test_panel_ticker_survives_dead_and_slow_clients(tmp_path, monkeypatch):
+    """Оборванный или зависший клиент пульта не останавливает tick (подсказки истекают, музыка грузится)."""
+    import asyncio
+
+    from aiohttp import web
+    from aiohttp.test_utils import TestClient, TestServer
+
+    from soundmaster.panel import server
+
+    app = make_app(tmp_path)
+    app.start()
+    ticks = []
+    orig_tick = app.controller.tick
+    monkeypatch.setattr(app.controller, "tick", lambda: (ticks.append(1), orig_tick()))
+    monkeypatch.setattr(server, "SEND_TIMEOUT", 0.2)
+    mode = {"v": "ok"}
+    orig_send = web.WebSocketResponse.send_str
+
+    async def send_str(self, data, compress=None):
+        if mode["v"] == "dead":
+            raise ConnectionResetError("клиент пропал")
+        if mode["v"] == "slow":
+            await asyncio.sleep(3600)
+        return await orig_send(self, data, compress)
+
+    monkeypatch.setattr(web.WebSocketResponse, "send_str", send_str)
+
+    async def main():
+        client = TestClient(TestServer(server.make_web_app(app)))
+        await client.start_server()
+        try:
+            for m in ("dead", "slow"):
+                ws = await client.ws_connect("/ws")
+                await asyncio.sleep(0.3)
+                mode["v"] = m
+                n0 = len(ticks)
+                await asyncio.sleep(0.8)
+                assert len(ticks) - n0 >= 8, m  # цикл пульта идёт дальше
+                mode["v"] = "ok"
+                await ws.close()
+            assert (await client.get("/library")).status == 200
+        finally:
+            await client.close()
+
+    try:
+        asyncio.run(main())
+    finally:
+        app.stop()
+
+
+def test_panel_camera_view_png_with_people_boxes():
+    """Окно камеры на пульте: последний кадр PNG, поверх — рамки людей детектора «монтажа»."""
+    import struct
+    import zlib
+
+    import numpy as np
+
+    from soundmaster.panel.camview import camera_view, png
+
+    class Det:
+        log = [(1.0, {3: (0.1, 0.2, 0.3, 0.9)})]
+        passes = type("P", (), {"pending": []})()
+
+    class Lis:
+        last_frame = (1.0, np.zeros((36, 64, 3), np.uint8))
+        scenecut = Det()
+
+    data = camera_view(Lis())
+    assert data[:8] == b"\x89PNG\r\n\x1a\n"
+    w, h = struct.unpack(">II", data[16:24])
+    assert (w, h) == (64, 36)
+    idat = data[data.index(b"IDAT") + 4:data.index(b"IEND") - 8]
+    raw = np.frombuffer(zlib.decompress(idat), np.uint8).reshape(36, 64 * 3 + 1)[:, 1:].reshape(36, 64, 3)
+    assert raw[7, 6:20].max() > 200  # верх рамки нарисован
+    assert camera_view(None) is None and len(png(np.zeros((2, 2, 3), np.uint8))) > 30
+
+
+def test_keys_loaded_from_local_env_file(tmp_path, monkeypatch):
+    """Ключ — один раз в .env проекта (не в git); перекрывает старый из окружения; чужие строки не трогает."""
+    import os
+
+    from soundmaster.__main__ import load_env_file
+
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-old")
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    (tmp_path / ".env").write_text('# ключи\nOPENAI_API_KEY="sk-new"\nexport GEMINI_API_KEY=g-1\nPATH=/x\n', encoding="utf-8")
+    assert load_env_file(tmp_path / ".env") == ["OPENAI_API_KEY", "GEMINI_API_KEY"]
+    assert os.environ["OPENAI_API_KEY"] == "sk-new" and os.environ["GEMINI_API_KEY"] == "g-1"
+    assert os.environ["PATH"] != "/x"
+    assert load_env_file(tmp_path / "нет.env") == []
+
+
+def test_stage_bounds_from_panel_and_camera_view_in_journal(tmp_path, monkeypatch):
+    """Граница сцены с пульта: в состав сцены сразу, в файл (запоминается) и в журнал. При запуске камеры
+    в журнал пишутся начальное приближение и граница — по ним запись потом разбирается как вживую."""
+    import asyncio
+
+    from soundmaster.listener import Listener
+    from soundmaster.media import ffmpeg as ff
+    from soundmaster.media.peoplecut import PeopleCutConfig, PeopleCutDetector
+    from soundmaster.media.stagecast import StageCast
+    from tests.test_peoplecut import const_model
+
+    app = make_app(tmp_path)
+    import pytest
+
+    with pytest.raises(ValueError, match="состав сцены"):  # без камеры — понятная ошибка (пульт её покажет)
+        handle_command(app, {"cmd": "stage_bounds", "left": [0.1, 0.2], "right": [0.9, 0.8]})
+    det = PeopleCutDetector(const_model(0.1, 0.1), lambda rgb, t: {}, PeopleCutConfig(),
+                            cast=StageCast(bounds=app.load_stage_bounds()))
+    app.listener = Listener(app.controller, app.journal, app.clock, None, scenecut=det)
+    res = handle_command(app, {"cmd": "stage_bounds", "left": [0.1, 0.2], "right": [0.9, 0.8], "front": [1, 1]})
+    assert res["result"] == {"left": [0.1, 0.2], "right": [0.9, 0.8], "front": None}
+    assert det.cast.bounds.left == (0.1, 0.2)
+    assert app.load_stage_bounds() == det.cast.bounds  # запомнилось в stage_bounds.json
+    assert handle_command(app, {"cmd": "scene_cast_mode", "mode": "SUGGEST"})["result"] == "SUGGEST"
+    st = app.status()
+    assert st["listen"]["stage_bounds"]["left"] == [0.1, 0.2] and st["listen"]["scene_cast"]["on_stage"] == 0
+    assert st["scene_cast_mode"] == "SUGGEST"
+    json.dumps(st)
+
+    monkeypatch.setattr(ff.CameraReader, "start", lambda self: None)
+    app.camera = ff.CameraReader("0", 5, 64, 36, lambda t, rgb: None, app.clock, zoom=1.5, center=(0.4, 0.5))
+    app.attach_loop(asyncio.new_event_loop())
+    app.journal.close()
+    rows = [json.loads(line) for line in (app.run_dir / "journal.jsonl").read_text(encoding="utf-8").splitlines()]
+    start = next(r for r in rows if r.get("action") == "camera_view" and r["kind"] == "system")
+    assert start["zoom"] == 1.5 and start["center"] == [0.4, 0.5] and start["stage"]["left"] == [0.1, 0.2]
+    assert any(r.get("action") == "stage_bounds" for r in rows)

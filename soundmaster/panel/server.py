@@ -10,8 +10,10 @@ from typing import Any
 from aiohttp import WSMsgType, web
 
 from ..app import App
+from .camview import camera_view
 
 STATIC = Path(__file__).parent / "static"
+SEND_TIMEOUT = 1.0  # медленный клиент дольше этого — отключаем, цикл пульта его не ждёт
 
 
 def handle_command(app: App, msg: dict[str, Any]) -> dict[str, Any] | None:
@@ -24,6 +26,12 @@ def handle_command(app: App, msg: dict[str, Any]) -> dict[str, Any] | None:
         c.manual_stop(msg["effect"])
     elif cmd == "music":
         return {"result": c.manual_music(msg.get("state"))}
+    elif cmd == "pool":
+        return {"result": c.manual_pool(str(msg["genre"]))}
+    elif cmd == "release_music":
+        return {"result": "released" if c.release_music() else "nothing_to_release"}
+    elif cmd == "stop_channel":
+        c.manual_stop_channel("ambience" if msg.get("channel") == "ambience" else "music")
     elif cmd == "confirm":
         d = c.confirm(int(msg["id"]))
         return {"result": d.result, "blocked_by": d.blocked_by}
@@ -36,6 +44,9 @@ def handle_command(app: App, msg: dict[str, Any]) -> dict[str, Any] | None:
             return {"result": d.result, "blocked_by": d.blocked_by}
     elif cmd == "dismiss":
         c.dismiss(int(msg["id"]))
+    elif cmd == "undo_scene_cut":
+        d = c.undo_scene_cut()
+        return {"result": d.result, "blocked_by": d.blocked_by}
     elif cmd == "new_scene":
         c.new_scene(msg.get("hint", ""), keep_music=bool(msg.get("keep_music", False)))
     elif cmd == "automation":
@@ -58,9 +69,15 @@ def handle_command(app: App, msg: dict[str, Any]) -> dict[str, Any] | None:
         if app.scheduler:
             app.scheduler.enabled = bool(msg["enabled"])
             app.journal.write("operator", action="brain_enabled", enabled=app.scheduler.enabled)
+    elif cmd == "camera_view":
+        return {"result": app.set_camera_view(float(msg["zoom"]), float(msg["cx"]), float(msg["cy"]))}
     elif cmd == "scene_cut_mode":
-        c.scene_cut_mode = str(msg["mode"]).upper()
-        app.journal.write("operator", action="scene_cut_mode", mode=c.scene_cut_mode)
+        return {"result": c.set_scene_cut_mode(str(msg["mode"]))}  # неизвестный режим → ошибка на пульт
+    elif cmd == "scene_cast_mode":
+        return {"result": c.set_scene_cast_mode(str(msg["mode"]))}
+    elif cmd == "stage_bounds":
+        # граница сцены: линии кулис (x вверху и внизу кадра) и передний край (y слева и справа; 1 — нет)
+        return {"result": app.set_stage_bounds({k: msg.get(k) for k in ("left", "right", "front")})}
     elif cmd == "mark":
         # Отметка техника «здесь было событие» — черновик эталонной дорожки для разметки.
         app.journal.write("mark", label=msg.get("label", ""), scene_id=c.state.scene_id)
@@ -77,6 +94,12 @@ def make_web_app(app: App) -> web.Application:
 
     async def library(_req: web.Request) -> web.Response:
         return web.json_response(app.describe_library())
+
+    async def camera(_req: web.Request) -> web.Response:
+        img = camera_view(app.listener)
+        if img is None:
+            return web.Response(status=404, text="камера не включена или ещё нет кадров")
+        return web.Response(body=img, content_type="image/png", headers={"Cache-Control": "no-store"})
 
     async def ws_handler(req: web.Request) -> web.WebSocketResponse:
         ws = web.WebSocketResponse(heartbeat=5)
@@ -97,6 +120,26 @@ def make_web_app(app: App) -> web.Application:
             clients.discard(ws)
         return ws
 
+    sending: dict[web.WebSocketResponse, asyncio.Task] = {}
+
+    async def send_one(ws: web.WebSocketResponse, data: str) -> None:
+        try:
+            await asyncio.wait_for(ws.send_str(data), SEND_TIMEOUT)
+        except Exception:  # noqa: BLE001 — оборванный или зависший клиент: отключаем, остальные работают
+            clients.discard(ws)
+            if not ws.closed:
+                asyncio.get_running_loop().create_task(ws.close())
+        finally:
+            sending.pop(ws, None)
+
+    def broadcast(data: str) -> None:
+        """Состояние всем клиентам в отдельных задачах: tick не ждёт сокеты и не падает от них."""
+        for ws in list(clients):
+            if ws.closed:
+                clients.discard(ws)
+            elif ws not in sending:  # предыдущее ещё не ушло — это состояние пропускаем
+                sending[ws] = asyncio.create_task(send_one(ws, data))
+
     async def ticker(_web_app: web.Application):
         async def loop():
             n = 0
@@ -107,16 +150,20 @@ def make_web_app(app: App) -> web.Application:
                     app.journal.write("error", where="tick", error=f"{type(e).__name__}: {e}")
                 n += 1
                 if n % 4 == 0 and clients:
-                    state = json.dumps({"type": "state", **app.status()}, ensure_ascii=False)
-                    for ws in list(clients):
-                        if not ws.closed:
-                            await ws.send_str(state)
+                    try:
+                        state = json.dumps({"type": "state", **app.status()}, ensure_ascii=False)
+                    except Exception as e:  # noqa: BLE001 — без состояния пульт поживёт, tick — нет
+                        app.journal.write("error", where="status", error=f"{type(e).__name__}: {e}")
+                    else:
+                        broadcast(state)
                 await asyncio.sleep(0.05)
 
         task = asyncio.create_task(loop())
         bg = app.attach_loop(asyncio.get_running_loop())
         yield
         task.cancel()
+        for t in list(sending.values()):
+            t.cancel()
         for t in bg:
             t.cancel()
         await app.detach_loop()
@@ -124,6 +171,7 @@ def make_web_app(app: App) -> web.Application:
     web_app = web.Application()
     web_app.router.add_get("/", index)
     web_app.router.add_get("/library", library)
+    web_app.router.add_get("/camera.png", camera)
     web_app.router.add_get("/ws", ws_handler)
     web_app.router.add_static("/static", STATIC)
     web_app.cleanup_ctx.append(ticker)
