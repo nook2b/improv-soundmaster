@@ -245,7 +245,10 @@ class MusicDirector:
             return None
         if rotate:
             return tracks[self._pick(f"rotate:{tracks[0].style.genre}", len(tracks))[0]]
-        for name, same in (("instrument", lambda t: t.style.instrument == style.instrument),
+        # Нейтральный фон — без особых эмоций: инструмент не важен, мелодии того же настроения — по кругу в
+        # случайном порядке (иначе «мозг», прося одну и ту же гитару, получал бы каждый раз одну запись).
+        neutral = tracks[0].style.genre == "underscore"
+        for name, same in (("instrument", lambda t: not neutral and t.style.instrument == style.instrument),
                            ("mood", lambda t: t.style.mood == style.mood), ("any", lambda t: True)):
             hit = [t for t in tracks if same(t)]
             if hit:

@@ -6,7 +6,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import replace, dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -376,19 +376,33 @@ def _parse_pool(raw: dict[str, Any] | None, vocab: MusicVocabulary | None) -> di
         return {}
     _require(vocab is not None, "music_pool: нужен music_vocabulary")
     assert vocab is not None
-    pool: dict[str, list[PoolTrack]] = {}
+    pool: dict[str, list[PoolTrack]] = {g: [] for g in raw}
+    moved: list[tuple[str, PoolTrack]] = []
     for genre, items in raw.items():
         _require(genre in vocab.genres, f"music_pool.{genre}: нет такого жанра в словаре")
         _require(isinstance(items, list) and items, f"music_pool.{genre}: нужен список мелодий")
-        tracks = []
         for n, spec in enumerate(items, 1):
-            # «настроение/энергия/темп/инструмент [| уточнение к промпту]»
+            # «настроение/энергия/темп/инструмент [| уточнение к промпту]» или
+            # {style: «…», genre: другой_жанр} — запись перенесена в другой жанр по звучанию (прослушка Ивана):
+            # файл остаётся на месте (pool/<этот жанр>/<n>-…), номера остальных не сдвигаются
+            target = genre
+            if isinstance(spec, dict):
+                target = str(spec.get("genre") or genre)
+                _require(target in vocab.genres, f"music_pool.{genre}[{n}]: нет жанра {target!r}")
+                spec = spec.get("style", "")
             head, _, extra = str(spec).partition("|")
-            style = MusicStyle.parse(f"{genre}/{head.strip()}")
+            style = MusicStyle.parse(f"{target}/{head.strip()}")
             bad = vocab.validate(style)
             _require(bad is None, f"music_pool.{genre}[{n}] {spec!r}: {bad}")
-            tracks.append(PoolTrack(style, f"pool/{genre}/{n}-{style.instrument}.flac", n, extra.strip()))
-        pool[genre] = tracks
+            t = PoolTrack(style, f"pool/{genre}/{n}-{style.instrument}.flac", n, extra.strip())
+            if target == genre:
+                pool[genre].append(t)
+            else:
+                moved.append((target, t))
+    for target, t in moved:  # в чужом жанре — номер после своих
+        tracks = pool.setdefault(target, [])
+        tracks.append(replace(t, n=max((x.n for x in tracks), default=0) + 1))
+    pool = {g: ts for g, ts in pool.items() if ts}
     return pool
 
 

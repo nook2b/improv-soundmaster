@@ -367,6 +367,7 @@ def test_camera_restarts_with_supported_mode(monkeypatch):
 
     monkeypatch.setattr(ff.subprocess, "Popen", popen)
     monkeypatch.setattr(ff, "camera_input_args", lambda cam, size, fps: ["-framerate", str(fps), "-video_size", size])
+    monkeypatch.setattr(ff, "ffmpeg_bin", lambda name="ffmpeg": name)  # ffmpeg не нужен: вместо него — скрипт
     got = []
     cam = ff.CameraReader("BRIO", 5, w, h, lambda t, rgb: got.append(1), FakeClock(0))
     cam.start()

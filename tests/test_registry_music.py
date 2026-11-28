@@ -241,7 +241,8 @@ def test_pool_spec_is_solo_and_varied(registry):
         assert all(t.style.instrument != "auto" and t.style.genre == genre for t in tracks)
     # 70% сцен — обычные современные: нейтральный фон больше остальных и на разных инструментах
     neutral = registry.pool["underscore"]
-    assert len(neutral) >= 12 and len({t.style.instrument for t in neutral}) >= 15
+    # 13: фортепиано и виолончель перенесены в драму после прослушки «Компота 9» (2026-11-28)
+    assert len(neutral) >= 12 and len({t.style.instrument for t in neutral}) >= 13
     varied = [g for g, ts in registry.pool.items() if len({t.style.instrument for t in ts}) >= 3]
     assert len(varied) >= len(registry.pool) - 3  # почти везде в жанре разные инструменты
 
@@ -532,3 +533,34 @@ def test_pool_elevenlabs_lively_tracks_not_sparse(registry):
     assert "fast tempo" not in c["negative_styles"] and "melancholic" in c["negative_styles"]
     calm = mp.eleven_plan(registry, replace(t, style=replace(t.style, energy="low", tempo="slow")), 30)["chunks"][0]
     assert "silence" in " ".join(calm["positive_styles"]) and "fast tempo" in calm["negative_styles"]
+
+
+def test_pool_track_moved_to_other_genre_keeps_its_file(registry):
+    """Прослушка Ивана: запись звучит не по жанру — переносится в другой жанр, файл и номера соседей те же."""
+    drama = {t.file: t for t in registry.pool["drama"]}
+    piano = drama["pool/underscore/1-piano.flac"]
+    assert piano.style.genre == "drama" and piano.style.mood == "sad"
+    assert len({t.n for t in registry.pool["drama"]}) == len(registry.pool["drama"])  # номера в жанре разные
+    assert all(t.file != "pool/underscore/1-piano.flac" for t in registry.pool["underscore"])
+    assert any(t.file == "pool/underscore/16-guitar.flac" for t in registry.pool["underscore"])  # соседи не сдвинулись
+    assert any(t.file == "pool/comedy/5-pizzicato.flac" for t in registry.pool["thriller"])
+
+
+def test_ai_neutral_choice_is_random_not_same_instrument(system, registry, clock):
+    """«Мозг» просит нейтральную гитару сцену за сценой — звучат разные мелодии того же настроения, без повторов."""
+    from soundmaster.registry import MusicStyle
+
+    make, engine, mixer, journal = system
+    c = make()
+    _fake_pool(registry, "underscore")
+    c.music.set_generator_enabled(False)
+    want = MusicStyle("underscore", "happy", "low", "medium", "guitar")
+    other = MusicStyle("drama", "sad", "low", "slow", "cello")
+    happy = [t.file for t in registry.pool["underscore"] if t.style.mood == "happy"]
+    files = []
+    for _ in range(len(happy)):
+        c.music.set_style(want, owner="ai")
+        _wait(c.music, lambda: c.music._pool_pending is None and c.music.channel_source("music") == "file")
+        files.append(c.music.active["music"].state.file)
+        c.music.set_style(other, owner="ai")
+    assert sorted(files) == sorted(happy)  # каждая «радостная» по разу, а не одна и та же гитара

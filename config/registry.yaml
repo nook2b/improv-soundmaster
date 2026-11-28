@@ -254,7 +254,8 @@ music_pool:
   # 70% сцен — обычные современные, без особых эмоций (Иван), поэтому нейтральный фон — 15 разных
   # инструментов в спокойном современном ключе; остальные жанры — по 4 настроения.
   underscore:
-    - calm/low/slow/piano | high register, soft single notes, contemporary and light
+    # прослушка «Компота 9» (Иван, 2026-11-28): звучит грустно и тревожно — в драме; файл остаётся pool/underscore/1-piano
+    - {genre: drama, style: "sad/low/slow/piano | high register, soft single notes, contemporary and light"}
     - calm/low/slow/guitar | clean fingerpicked harmonics, modern indie
     - happy/low/medium/ukulele | easygoing everyday, light plucked notes with pauses
     - calm/low/slow/electric | warm clean tone, soft reverb, unhurried modern
@@ -264,7 +265,8 @@ music_pool:
     - nostalgic/low/slow/rhodes | warm single notes, gentle and thoughtful
     - tender/low/slow/harp | high register, delicate
     - happy/low/medium/mandolin | light and friendly, soft plucked single notes
-    - happy/medium/medium/cello | warm lively bowed melody, middle register
+    # прослушка «Компота 9»: звучит драматично — в драме (файл pool/underscore/11-cello)
+    - {genre: drama, style: "tender/medium/medium/cello | warm lively bowed melody, middle register"}
     - playful/low/medium/pizzicato | light everyday curiosity, high register
     - calm/low/slow/glockenspiel | soft, sparse, airy
     - calm/low/slow/synth | soft warm analog tone, modern lo-fi feel, high register
@@ -282,7 +284,8 @@ music_pool:
     - absurd/medium/medium/clarinet | silly bouncing staccato, cheeky
     - playful/low/slow/ukulele | hesitant short phrases, awkward pauses
     - happy/low/medium/pizzicato | high register, light tiptoeing
-    - playful/medium/fast/pizzicato | quick scurrying
+    # прослушка «Компота 9»: беспокойная — в триллере (файл pool/comedy/5-pizzicato)
+    - {genre: thriller, style: "anxious/medium/fast/pizzicato | quick scurrying"}
   noir:
     - mysterious/low/slow/saxophone | 1940s film noir, smoky blue notes, long breaths
     - tense/low/slow/doublebass | low slow walking pizzicato, sparse
