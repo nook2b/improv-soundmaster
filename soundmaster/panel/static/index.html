@@ -62,6 +62,9 @@
   .view { display: grid; grid-template-columns: 1fr 1fr 1fr auto; gap: 8px; align-items: center; font-size: 12px; color: var(--muted); }
   .view label { display: grid; gap: 2px; }
   .stagehead { display: flex; align-items: center; gap: 8px; margin-top: 10px; }
+  .launch { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 10px; margin-top: 10px; }
+  .launch label { display: grid; gap: 4px; font-size: 13px; color: var(--muted); }
+  .launch select { width: 100%; }
   .view input[type=range] { width: 100%; }
   @media (max-width: 700px) { .view { grid-template-columns: 1fr 1fr; } }
   /* Подсказки */
@@ -190,6 +193,27 @@
       <div class="grid" id="ambience"></div>
     </section>
   </div>
+
+  <!-- Запуск и устройства: выбор вместо флагов командной строки -->
+  <details id="launchBox">
+    <summary>Запуск и устройства: камера, микрофон, вывод звука, распознавание, «мозг», музыка</summary>
+    <div class="launch">
+      <label>Камера <select id="lCamera"></select></label>
+      <label>Микрофон (вход звука) <select id="lInput"></select></label>
+      <label>Куда выводить звук <select id="lOutput"></select></label>
+      <label>Распознавание речи <select id="lAsr"></select></label>
+      <label>«Мозг» <select id="lBrain"></select></label>
+      <label>Музыка <select id="lMusic"></select></label>
+    </div>
+    <div class="row" style="margin-top:10px">
+      <button id="lApply">Сохранить и перезапустить</button>
+      <button id="lRefresh" class="small">Обновить списки</button>
+      <span id="lNote" class="help"></span>
+    </div>
+    <p class="help" id="lFound"></p>
+    <p class="help">Выбор запоминается: в следующий раз программа запустится с ним сама, команды набирать не нужно
+      (двойной клик по «Звукарь.command» в папке проекта). При перезапуске запись этого запуска закрывается, начинается новая; пульт переподключится сам через несколько секунд.</p>
+  </details>
 
   <!-- Служебное -->
   <details id="service">
@@ -450,6 +474,42 @@ for (const id of ["vZoom", "vX", "vY"]) {
   $(id).addEventListener("change", () => { sendView(); setTimeout(() => { viewDragging = false; }, 400); });
 }
 $("vReset").onclick = () => { $("vZoom").value = 1; $("vX").value = 0.5; $("vY").value = 0.5; sendView(); };
+// запуск и устройства: списки — с компьютера, выбор — в config/launch.json, применяется перезапуском
+let launchInfo = null;
+function fillSelect(id, items, value) {
+  const el = $(id); el.innerHTML = "";
+  for (const [v, text, ok, why] of items) { const o = document.createElement("option"); o.value = v; o.textContent = text + (ok === false ? " — " + (why || "недоступно") : ""); el.appendChild(o); }
+  if (value != null && [...el.options].some(o => o.value === value)) el.value = value;
+  else if (value) { const o = document.createElement("option"); o.value = value; o.textContent = value + " (сейчас; не найдено)"; el.appendChild(o); el.value = value; }
+}
+async function loadLaunch() {
+  $("lNote").textContent = "Ищу камеры и звук…";
+  try { launchInfo = await (await fetch("/api/launch")).json(); } catch (e) { $("lNote").textContent = "Не получилось: программа не отвечает"; return; }
+  const O = launchInfo.options, C = { ...launchInfo.saved, ...launchInfo.current };
+  fillSelect("lCamera", [["off", "выключена"], ...O.cameras.map(n => [n, n])], C.camera || "off");
+  fillSelect("lInput", O.inputs.map(p => [p.id, `${p.id} — ${p.name}`]), C.input || "");
+  fillSelect("lOutput", [["", "системный выход по умолчанию"], ...O.outputs.map(n => [n, n])], C.output || "");
+  fillSelect("lAsr", O.asr.map(a => [a.id, a.name, a.ok, a.why]), C.asr || "");
+  fillSelect("lBrain", O.brain.map(a => [a.id, a.name, a.ok, a.why]), C.brain || "");
+  fillSelect("lMusic", O.music.map(a => [a.id, a.name, a.ok, a.why]), C.music || "");
+  $("lFound").textContent = O.input_devices.length ? "Найдены входы звука: " + O.input_devices.join(", ") : "Входы звука не найдены.";
+  $("lNote").textContent = launchInfo.can_restart ? "" : "Перезапуск с пульта недоступен: выбор сохранится до следующего запуска.";
+}
+$("launchBox").addEventListener("toggle", () => { if ($("launchBox").open && !launchInfo) loadLaunch(); });
+$("lRefresh").onclick = loadLaunch;
+$("lApply").onclick = async () => {
+  const settings = { camera: $("lCamera").value, input: $("lInput").value, output: $("lOutput").value,
+    asr: $("lAsr").value, brain: $("lBrain").value, music: $("lMusic").value };
+  $("lNote").textContent = "Сохраняю…";
+  try {
+    const r = await fetch("/api/launch", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ settings, restart: true }) });
+    const d = await r.json();
+    if (!r.ok) { $("lNote").textContent = "Не сохранилось: " + (d.error || r.status); return; }
+    $("lNote").textContent = d.restarting ? "Сохранено. Программа перезапускается — пульт переподключится сам…" : "Сохранено: применится при следующем запуске.";
+    launchInfo = null;
+  } catch (e) { $("lNote").textContent = "Не сохранилось: программа не отвечает"; }
+};
+
 // граница сцены: так же, не чаще 8 раз в секунду
 let boundsDragging = false, boundsTimer = null;
 function sendBounds() {

@@ -95,7 +95,9 @@ def apply_run_overrides(cfg: ShowConfig, *, asr: str | None = None, asr_model: s
         m["generator_enabled"] = music == "lyria"
         if music == "pool":
             m["generator"] = "none"  # без google-genai и GEMINI_API_KEY
-    if camera:
+    if camera == "off":  # камера выключена с пульта
+        cfg.raw.setdefault("video", {})["enabled"] = False
+    elif camera:
         video = cfg.raw.setdefault("video", {})
         video["enabled"] = True
         video["camera"] = camera
@@ -151,6 +153,8 @@ class App:
                  input_profile: str | None = None, overrides: dict[str, Any] | None = None):
         self.cfg = load_show_config(config_path)
         apply_run_overrides(self.cfg, **(overrides or {}))
+        self.launch: dict[str, Any] = {}  # настройки запуска, с которыми работает программа (для пульта)
+        self.restart_command: list[str] | None = None  # как перезапуститься с пульта (задаёт команда run)
         self.clock = Clock()
         self.show_id = datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
 
@@ -320,6 +324,28 @@ class App:
                 self.capture = None
                 self.input_error = f"{type(e).__name__}: {e}"
                 self.journal.write("input_error", error=self.input_error)
+
+    def restart(self) -> None:
+        """Перезапуск с настройками запуска, сохранёнными с пульта (config/launch.json): камера, звук,
+        распознавание открываются при запуске. Всё закрывается (запись камеры — правильно), процесс заменяется."""
+        import os
+
+        cmd = self.restart_command
+        if not cmd:
+            return
+        self.journal.write("operator", action="restart")
+        try:
+            if self.camera:
+                self.camera.stop()
+            if self.listener and self.listener.cut_worker:
+                self.listener.cut_worker.stop()
+            if self.listener and getattr(self.listener.scenecut, "reid", None):
+                self.listener.scenecut.reid.stop()
+            if self.listener and self.listener.asr_worker:
+                self.listener.asr_worker.stop()
+            self.stop()
+        finally:
+            os.execv(cmd[0], cmd)
 
     def stop(self) -> None:
         self.music.stop_all()

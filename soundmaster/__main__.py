@@ -268,12 +268,19 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     from .app import App
+    from .launch import load_launch, merge, restart_argv
     from .panel.server import run_panel
 
-    app = App(args.config, null_audio=args.null_audio, no_input=args.no_input, input_profile=args.input,
-              overrides={"asr": args.asr, "asr_model": args.asr_model, "brain": args.brain, "camera": args.camera,
-                                         "music": args.music, "output": args.output,
-                                         "zoom": args.zoom, "center": args.center})
+    # устройства и режимы — с пульта (config/launch.json); флаги командной строки главнее
+    eff = merge(load_launch(cfg), {"input": args.input, "camera": args.camera, "output": args.output,
+                                   "asr": args.asr, "asr_model": args.asr_model, "brain": args.brain,
+                                   "music": args.music})
+    app = App(args.config, null_audio=args.null_audio, no_input=args.no_input, input_profile=eff["input"],
+              overrides={"asr": eff["asr"], "asr_model": eff["asr_model"], "brain": eff["brain"],
+                         "camera": eff["camera"], "music": eff["music"], "output": eff["output"],
+                         "zoom": args.zoom, "center": args.center})
+    app.launch = {k: v for k, v in eff.items() if v}
+    app.restart_command = restart_argv(args.config, null_audio=args.null_audio, no_input=args.no_input)
     host = cfg.get("panel", "host", "127.0.0.1")
     port = int(cfg.get("panel", "port", 8765))
     url = f"http://{host}:{port}"

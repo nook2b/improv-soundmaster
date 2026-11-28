@@ -101,6 +101,29 @@ def make_web_app(app: App) -> web.Application:
             return web.Response(status=404, text="камера не включена или ещё нет кадров")
         return web.Response(body=img, content_type="image/png", headers={"Cache-Control": "no-store"})
 
+    async def launch_get(_req: web.Request) -> web.Response:
+        """Настройки запуска: что найдено на компьютере (камеры, звук) и что выбрано."""
+        from ..launch import load_launch, options
+
+        opts = await asyncio.to_thread(options, app.cfg)
+        return web.json_response({"options": opts, "current": app.launch, "saved": load_launch(app.cfg),
+                                  "can_restart": bool(app.restart_command)})
+
+    async def launch_post(req: web.Request) -> web.Response:
+        """Сохранить выбор с пульта и (по желанию) перезапуститься с ним."""
+        from ..launch import save_launch
+
+        body = await req.json()
+        try:
+            saved = save_launch(app.cfg, body.get("settings") or {})
+        except ValueError as e:
+            return web.json_response({"error": str(e)}, status=400)
+        app.journal.write("operator", action="launch_saved", **saved)
+        restarting = bool(body.get("restart") and app.restart_command)
+        if restarting:
+            asyncio.get_running_loop().call_later(0.5, app.restart)  # сначала ответ пульту, потом перезапуск
+        return web.json_response({"ok": True, "saved": saved, "restarting": restarting})
+
     async def ws_handler(req: web.Request) -> web.WebSocketResponse:
         ws = web.WebSocketResponse(heartbeat=5)
         await ws.prepare(req)
@@ -172,6 +195,8 @@ def make_web_app(app: App) -> web.Application:
     web_app.router.add_get("/", index)
     web_app.router.add_get("/library", library)
     web_app.router.add_get("/camera.png", camera)
+    web_app.router.add_get("/api/launch", launch_get)
+    web_app.router.add_post("/api/launch", launch_post)
     web_app.router.add_get("/ws", ws_handler)
     web_app.router.add_static("/static", STATIC)
     web_app.cleanup_ctx.append(ticker)
