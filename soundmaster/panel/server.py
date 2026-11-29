@@ -126,6 +126,45 @@ def make_web_app(app: App) -> web.Application:
             asyncio.get_running_loop().call_later(0.5, app.restart)  # сначала ответ пульту, потом перезапуск
         return web.json_response({"ok": True, "saved": saved, "restarting": restarting})
 
+    # ---- записи запусков (вкладка «Журнал»): список, просмотр, папка, удаление ----
+    def rec_root() -> Path:
+        return app.run_dir.parent
+
+    async def recordings_list(_req: web.Request) -> web.Response:
+        from ..recordings import list_runs
+
+        runs = await asyncio.to_thread(list_runs, rec_root(), app.run_dir.name)
+        return web.json_response({"runs": runs})
+
+    async def recording_file(req: web.Request) -> web.StreamResponse:
+        from ..recordings import browser_playable, run_file
+
+        try:
+            f = run_file(rec_root(), req.match_info["run"], req.match_info["name"])
+            if req.match_info["run"] != app.run_dir.name:  # идущую запись камеры не перепаковываем на ходу
+                f = await asyncio.to_thread(browser_playable, f)
+        except (ValueError, FileNotFoundError) as e:
+            return web.Response(status=404, text=str(e))
+        except Exception as e:  # noqa: BLE001 — например, нет ffmpeg: понятный ответ, пульт работает
+            return web.Response(status=500, text=f"не получилось открыть: {type(e).__name__}: {e}")
+        return web.FileResponse(f)
+
+    async def recording_action(req: web.Request) -> web.Response:
+        from ..recordings import delete_run, reveal, run_dir
+
+        run, action = req.match_info["run"], req.match_info["action"]
+        try:
+            if action == "delete":
+                await asyncio.to_thread(delete_run, rec_root(), run, app.run_dir.name)
+                app.journal.write("operator", action="recording_deleted", run=run)
+            elif action == "open":
+                reveal(run_dir(rec_root(), run))
+            else:
+                return web.json_response({"error": "нет такого действия"}, status=400)
+        except (ValueError, FileNotFoundError, OSError) as e:
+            return web.json_response({"error": str(e)}, status=400)
+        return web.json_response({"ok": True})
+
     async def ws_handler(req: web.Request) -> web.WebSocketResponse:
         ws = web.WebSocketResponse(heartbeat=5)
         await ws.prepare(req)
@@ -207,6 +246,9 @@ def make_web_app(app: App) -> web.Application:
     web_app.router.add_get("/api/launch", launch_get)
     web_app.router.add_post("/api/launch", launch_post)
     web_app.router.add_get("/ws", ws_handler)
+    web_app.router.add_get("/api/recordings", recordings_list)
+    web_app.router.add_get("/rec/{run}/{name}", recording_file)
+    web_app.router.add_post("/api/recordings/{run}/{action}", recording_action)
     web_app.router.add_static("/static", STATIC)
     web_app.cleanup_ctx.append(ticker)
     return web_app

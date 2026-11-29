@@ -199,6 +199,20 @@
   .card { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 12px 14px; display: flex; flex-direction: column; gap: 9px; }
   .card h3 { margin: 0; font: 700 11px var(--sans); letter-spacing: .12em; color: var(--muted); text-transform: uppercase; display: flex; gap: 8px; align-items: center; }
   .card h3 .grow { flex: 1; }
+  .reclist { display: grid; gap: 6px; max-height: 340px; overflow: auto; }
+  .rec { background: var(--panel2); border: 1px solid var(--line); border-radius: 5px; padding: 7px 9px; display: grid; gap: 5px; }
+  .rec.cur { border-color: var(--red); }
+  .rec .rh { display: flex; gap: 8px; align-items: baseline; font-size: 12.5px; color: #c5ccd4; }
+  .rec .rh b { color: var(--text); font-size: 13px; }
+  .rec .rh .m { font: 500 11px var(--mono); color: var(--muted); }
+  .rec .rb { display: flex; flex-wrap: wrap; gap: 5px; }
+  .rec .rb .k { min-height: 26px; font-size: 11px; padding: 2px 9px; }
+  .rec .rb .del { margin-left: auto; color: var(--red2); }
+  .recplayer { display: grid; gap: 6px; }
+  .recplayer video { width: 100%; max-height: 300px; background: #000; border-radius: 4px; }
+  .recplayer audio { width: 100%; }
+  .rectitle { display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: #c5ccd4; }
+  .rectitle .grow { flex: 1; }
   .bigcam { position: relative; flex: 1; min-height: 260px; background: #000; border: 2px solid var(--line2); border-radius: 6px; overflow: hidden; }
   .bigcam img { width: 100%; height: 100%; object-fit: contain; display: block; }
   .bigcam.picking { border-color: var(--amb); } .bigcam.picking img { cursor: crosshair; }
@@ -438,6 +452,16 @@
         <div class="log" id="log"></div>
       </div>
       <div style="display:flex;flex-direction:column;gap:10px;overflow:auto;min-height:0">
+        <div class="card" id="recCard"><h3>Записи<span class="grow"></span><button class="k sm dark" id="recRefresh">Обновить</button></h3>
+          <div class="recplayer" id="recPlayer" hidden>
+            <div class="rectitle"><span id="recPlaying"></span><span class="grow"></span><button class="k sm dark" id="recClose">Закрыть</button></div>
+            <video id="recVideo" controls playsinline hidden></video>
+            <audio id="recAudio" controls hidden></audio>
+          </div>
+          <div class="reclist" id="recList"><span class="help">Загружаю…</span></div>
+          <span class="help">Видео камеры и звук играют прямо здесь. «Папка» — открыть в Finder. Удаление — насовсем
+            (вместе с видео для обучения детектора).</span>
+        </div>
         <div class="card"><h3>Вход звука<span class="grow"></span><span id="inProfile" style="text-transform:none;letter-spacing:0;font-weight:500"></span></h3><div class="inmeters" id="meters"></div></div>
         <div class="card"><h3>Модель</h3><div class="help" id="brainInfo">—</div></div>
         <div class="card"><h3>Клавиши</h3>
@@ -535,7 +559,64 @@ function showTab(name) {
   document.querySelectorAll(".tab").forEach(b => b.classList.toggle("on", b.dataset.tab === name));
   for (const t of ["show", "setup", "log"]) $("tab-" + t).hidden = t !== name;
   if (name === "setup" && !launchInfo) loadLaunch();
+  if (name === "log") loadRecordings();
 }
+
+// ---- записи запусков: список, просмотр, папка, удаление ----
+const REC_NAMES = { "camera.mkv": "Камера", "input.wav": "Вход", "output_reference.wav": "Выход", "journal.jsonl": "Журнал" };
+function recName(f) {
+  if (REC_NAMES[f]) return REC_NAMES[f];
+  const m = f.match(/^(camera|input|output_reference)_(\d+)\.(mkv|wav)$/);
+  return m ? `${REC_NAMES[m[1] + "." + m[3]]} ${m[2]}` : f;
+}
+const mb = n => n >= 1e9 ? (n / 1e9).toFixed(1).replace(".", ",") + " ГБ" : Math.max(0.1, n / 1e6).toFixed(n < 1e7 ? 1 : 0).replace(".", ",") + " МБ";
+const dur = s => s == null ? "" : s < 60 ? Math.round(s) + " с" : s < 3600 ? Math.round(s / 60) + " мин" : `${Math.floor(s / 3600)} ч ${Math.round(s % 3600 / 60)} мин`;
+function recPlay(run, f) {
+  const url = `/rec/${encodeURIComponent(run.id)}/${encodeURIComponent(f.name)}`;
+  if (f.kind === "journal") { window.open(url, "_blank"); return; }
+  const v = $("recVideo"), a = $("recAudio");
+  v.pause(); a.pause();
+  v.hidden = f.kind !== "video"; a.hidden = f.kind !== "audio";
+  const el = f.kind === "video" ? v : a;
+  setText($("recPlaying"), `${run.started.replace("T", " ")} · ${recName(f.name)}` + (f.kind === "video" && f.name.endsWith(".mkv") ? " (готовлю видео…)" : ""));
+  el.onloadeddata = () => setText($("recPlaying"), `${run.started.replace("T", " ")} · ${recName(f.name)}`);
+  el.onerror = () => setText($("recPlaying"), "Не открылось: " + recName(f.name) + (run.current ? " — запись ещё идёт, откройте после остановки" : ""));
+  el.src = url; $("recPlayer").hidden = false; el.play().catch(() => {});
+}
+async function recAction(run, action) {
+  if (action === "delete" && !confirm(`Удалить запись ${run.started.replace("T", " ")} (${mb(run.size)}) насовсем — видео, звук и журнал?`)) return;
+  try {
+    const r = await fetch(`/api/recordings/${encodeURIComponent(run.id)}/${action}`, { method: "POST" });
+    const d = await r.json();
+    if (!r.ok) { toast(d.error || "не получилось"); return; }
+  } catch (e) { toast("программа не отвечает"); return; }
+  if (action === "delete") loadRecordings();
+}
+async function loadRecordings() {
+  const box = $("recList");
+  let runs;
+  try { runs = (await (await fetch("/api/recordings")).json()).runs; } catch (e) { box.innerHTML = '<span class="help">Не получилось загрузить список.</span>'; return; }
+  box.innerHTML = "";
+  if (!runs.length) { box.innerHTML = '<span class="help">Записей пока нет.</span>'; return; }
+  for (const run of runs) {
+    const row = document.createElement("div"); row.className = "rec" + (run.current ? " cur" : "");
+    const h = document.createElement("div"); h.className = "rh";
+    const t = document.createElement("b"); t.textContent = run.started.replace("T", " ");
+    const m = document.createElement("span"); m.className = "m"; m.textContent = [dur(run.seconds), mb(run.size), run.current ? "идёт сейчас" : ""].filter(Boolean).join(" · ");
+    h.append(t, m);
+    const b = document.createElement("div"); b.className = "rb";
+    for (const f of run.files.filter(f => f.kind !== "other")) {
+      const k = document.createElement("button"); k.className = "k sm dark";
+      k.textContent = (f.kind === "video" ? "▶ " : f.kind === "audio" ? "♪ " : "") + recName(f.name);
+      k.title = `${f.name} · ${mb(f.size)}`; k.onclick = () => recPlay(run, f); b.append(k);
+    }
+    const o = document.createElement("button"); o.className = "k sm dark"; o.textContent = "Папка"; o.onclick = () => recAction(run, "open"); b.append(o);
+    if (!run.current) { const d = document.createElement("button"); d.className = "k sm dark del"; d.textContent = "Удалить"; d.onclick = () => recAction(run, "delete"); b.append(d); }
+    row.append(h, b); box.append(row);
+  }
+}
+$("recRefresh").onclick = loadRecordings;
+$("recClose").onclick = () => { $("recVideo").pause(); $("recAudio").pause(); $("recPlayer").hidden = true; };
 document.querySelectorAll(".tab").forEach(b => b.onclick = () => showTab(b.dataset.tab));
 
 // ---- библиотека: кнопки жанров, эффектов, атмосферы ----

@@ -357,3 +357,38 @@ def test_recording_button_toggles_live(tmp_path):
         assert acts == [False, True]
     finally:
         app.stop()
+
+
+def test_recordings_list_play_and_delete(tmp_path):
+    """Вкладка «Журнал»: список записей, файл для просмотра, удаление; идущую — не удалить, чужие пути — нет."""
+    import asyncio as _asyncio
+
+    from aiohttp.test_utils import TestClient, TestServer
+
+    from soundmaster.panel.server import make_web_app
+
+    app = make_app(tmp_path)
+    old = app.run_dir.parent / "2026-11-26_21-51-53"
+    old.mkdir()
+    (old / "input.wav").write_bytes(b"RIFF....WAVE")
+    (old / "journal.jsonl").write_text('{"t": 0.0}\n{"t": 754.2, "kind": "x"}\n', encoding="utf-8")
+    (old / "camera_2.mkv").write_bytes(b"x")
+    (app.run_dir.parent / "downloads").mkdir()  # не запись — не в списке
+
+    async def go():
+        async with TestClient(TestServer(make_web_app(app))) as cl:
+            runs = (await (await cl.get("/api/recordings")).json())["runs"]
+            assert [r["id"] for r in runs] == [app.run_dir.name, old.name]
+            assert runs[0]["current"] and not runs[1]["current"] and round(runs[1]["seconds"]) == 754
+            assert {f["name"]: f["kind"] for f in runs[1]["files"]} == {
+                "camera_2.mkv": "video", "input.wav": "audio", "journal.jsonl": "journal"}
+            r = await cl.get(f"/rec/{old.name}/input.wav")
+            assert r.status == 200 and await r.read() == b"RIFF....WAVE"
+            assert (await cl.get(f"/rec/{old.name}/..%2Fshow.yaml")).status == 404
+            assert (await cl.get("/rec/..%2F..%2Fetc/passwd")).status == 404
+            r = await cl.post(f"/api/recordings/{app.run_dir.name}/delete")
+            assert r.status == 400 and app.run_dir.exists()  # идущую запись не удалить
+            r = await cl.post(f"/api/recordings/{old.name}/delete")
+            assert r.status == 200 and not old.exists()
+
+    _asyncio.run(go())
