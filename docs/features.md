@@ -103,6 +103,20 @@ scene_cut_mode, set_mode, stage_bounds, stop_ai, stop_all, stop_channel, stop_ef
 
 ---
 
+## 3а. Режим просмотра и автозапуск пульта
+
+- `run --standby` (`Пульт.command` / `Пульт.bat`): только пульт — без звука (null audio), входа, камеры,
+  распознавания, «мозга», генератора и записи (папка запуска не создаётся, журнал — в памяти). Полоса «РЕЖИМ
+  ПРОСМОТРА» с кнопкой «Запустить звукаря» (`POST /api/power {on: true}`): перезапуск в полный режим
+  (`App.power_on`, `restart_command`). Обратно — «Площадка» → «Выключить звукаря — оставить пульт» (`standby_command`).
+- **Автозапуск на Mac** (`soundmaster/autostart.py`, `autostart on|off|status`): LaunchAgent
+  `com.improv-soundmaster.panel` запускает `run --standby --no-browser` при входе (`SOUNDMASTER_AGENT=1`,
+  лог `~/Library/Logs/soundmaster-panel.log`). «Запустить звукаря» в таком пульте открывает Терминал с
+  `Звукарь.command` (камера и микрофон — с разрешениями Терминала); ярлык просит пульт просмотра уйти
+  (`POST /api/power/handover`, выход с кодом 0 — launchd не поднимает его снова) и запускает полную программу;
+  после её остановки — `launchctl kickstart`, пульт просмотра снова на месте. Если звукарь уже работает,
+  ярлык просто открывает пульт. Windows — пока без автозапуска.
+
 ## 4. Звук: вход, вывод, микшер, запись
 
 - **Вывод** (`audio/devices.py`, `audio/mixer.py`, `engine.py`): микшер в аудио-callback — шины (музыка,

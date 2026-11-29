@@ -150,9 +150,13 @@ def options(cfg) -> dict[str, Any]:
     }
 
 
-def restart_argv(config: str | Path, *, null_audio: bool = False, no_input: bool = False) -> list[str]:
-    """Команда перезапуска: настройки устройств — из launch.json, браузер второй раз не открывать."""
-    argv = [sys.executable, "-m", "soundmaster", "--config", str(config), "run", "--no-browser"]
+def restart_argv(config: str | Path, *, null_audio: bool = False, no_input: bool = False,
+                 standby: bool = False) -> list[str]:
+    """Команда перезапуска: настройки устройств — из launch.json, браузер второй раз не открывать.
+    standby — режим просмотра (только пульт)."""
+    argv = [sys.executable, "-m", "soundmaster", "--config", str(Path(config).resolve()), "run", "--no-browser"]
+    if standby:
+        argv.append("--standby")
     if null_audio:
         argv.append("--null-audio")
     if no_input:

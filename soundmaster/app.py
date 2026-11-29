@@ -152,11 +152,18 @@ class InputMonitor:
 
 class App:
     def __init__(self, config_path: str | Path, *, null_audio: bool = False, no_input: bool = False,
-                 input_profile: str | None = None, overrides: dict[str, Any] | None = None):
+                 input_profile: str | None = None, overrides: dict[str, Any] | None = None, standby: bool = False):
         self.cfg = load_show_config(config_path)
         apply_run_overrides(self.cfg, **(overrides or {}))
+        # Режим просмотра: только пульт — без звука, входа, камеры, распознавания, «мозга» и записи
+        # (посмотреть дизайн, настроить площадку); «Запустить звукаря» на пульте включает всё (перезапуск).
+        self.standby = standby
+        if standby:
+            null_audio = no_input = True
+            apply_run_overrides(self.cfg, asr="off", brain="off", camera="off", record="off", music="pool")
         self.launch: dict[str, Any] = {}  # настройки запуска, с которыми работает программа (для пульта)
         self.restart_command: list[str] | None = None  # как перезапуститься с пульта (задаёт команда run)
+        self.standby_command: list[str] | None = None  # как перейти в режим просмотра (только пульт)
         self.clock = Clock()
         self.show_id = datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
 
@@ -166,11 +173,15 @@ class App:
 
         rec_enabled = bool(self.cfg.get("recording", "enabled", True))
         self.run_dir = self.cfg.rel(self.cfg.get("recording", "dir", "../recordings")) / self.show_id
-        self.run_dir.mkdir(parents=True, exist_ok=True)
-        self.journal = Journal(self.run_dir / "journal.jsonl", self.clock,
-                               base={"show_id": self.show_id})
-        # запись есть всегда, но может стоять на паузе: выключить и включить можно на ходу (кнопка «Запись»)
-        self.recorder = Recorder(self.run_dir, self.journal, paused=not rec_enabled)
+        if standby:  # в режиме просмотра папка записи не создаётся, журнал — только в памяти
+            self.journal = Journal(None, self.clock, base={"show_id": self.show_id})
+            self.recorder: Recorder | None = None
+        else:
+            self.run_dir.mkdir(parents=True, exist_ok=True)
+            self.journal = Journal(self.run_dir / "journal.jsonl", self.clock,
+                                   base={"show_id": self.show_id})
+            # запись есть всегда, но может стоять на паузе: выключить и включить можно на ходу (кнопка «Запись»)
+            self.recorder = Recorder(self.run_dir, self.journal, paused=not rec_enabled)
         self.camera_record_on = True  # писать ли камеру, когда запись включена (video.record)
         self._camera_segment = 0
 
@@ -359,12 +370,13 @@ class App:
                 self.input_error = f"{type(e).__name__}: {e}"
                 self.journal.write("input_error", error=self.input_error)
 
-    def restart(self) -> None:
+    def restart(self, cmd: list[str] | None = None) -> None:
         """Перезапуск с настройками запуска, сохранёнными с пульта (config/launch.json): камера, звук,
-        распознавание открываются при запуске. Всё закрывается (запись камеры — правильно), процесс заменяется."""
+        распознавание открываются при запуске. Всё закрывается (запись камеры — правильно), процесс заменяется.
+        Без cmd — в том же режиме (просмотр остаётся просмотром)."""
         import os
 
-        cmd = self.restart_command
+        cmd = cmd or (self.standby_command if self.standby else self.restart_command)
         if not cmd:
             return
         self.journal.write("operator", action="restart")
@@ -380,6 +392,24 @@ class App:
             self.stop()
         finally:
             os.execv(cmd[0], cmd)
+
+    def power_on(self) -> str:
+        """«Запустить звукаря» из режима просмотра. Пульт, запущенный автозапуском (вход в систему), открывает
+        Терминал с `Звукарь.command` и уходит — тогда доступ к камере и микрофону у Терминала, как обычно;
+        иначе программа просто перезапускается в полном режиме."""
+        import os
+        import subprocess
+        import sys
+
+        if not self.standby:
+            return "already_on"
+        launcher = Path(__file__).resolve().parent.parent / "Звукарь.command"
+        if os.environ.get("SOUNDMASTER_AGENT") == "1" and sys.platform == "darwin" and launcher.exists():
+            subprocess.Popen(["open", "-a", "Terminal", str(launcher)])
+            self.journal.write("operator", action="power_on", via="terminal")
+            return "terminal"  # ярлык сам попросит этот пульт уйти (/api/power/handover)
+        self.journal.write("operator", action="power_on", via="restart")
+        return "restart"
 
     def stop(self) -> None:
         self.music.stop_all()
@@ -471,6 +501,7 @@ class App:
                        "latency_ms": round(1000 * float(getattr(self.output, "output_latency", 0.0)), 1),
                        "render_errors": errors, "peaks": self.mixer.take_peaks()}
         s["recording"] = str(self.run_dir) if self.recording else None
+        s["standby"] = self.standby
         s["listen"] = {
             "enabled": self.listener is not None,
             "asr": self.listener.asr_worker.asr.name if self.listener and self.listener.asr_worker else None,

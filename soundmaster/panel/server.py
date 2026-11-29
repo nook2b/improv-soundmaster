@@ -126,6 +126,43 @@ def make_web_app(app: App) -> web.Application:
             asyncio.get_running_loop().call_later(0.5, app.restart)  # сначала ответ пульту, потом перезапуск
         return web.json_response({"ok": True, "saved": saved, "restarting": restarting})
 
+    # ---- режим просмотра и запуск всего с пульта ----
+    async def power_get(_req: web.Request) -> web.Response:
+        import os
+
+        return web.json_response({"standby": app.standby, "agent": os.environ.get("SOUNDMASTER_AGENT") == "1"})
+
+    async def power_post(req: web.Request) -> web.Response:
+        """{on: true} — «Запустить звукаря» (из просмотра); {on: false} — выключить всё, оставить пульт."""
+        on = bool((await req.json()).get("on"))
+        loop = asyncio.get_running_loop()
+        if on:
+            how = app.power_on()
+            if how == "restart" and app.restart_command:
+                loop.call_later(0.5, app.restart, app.restart_command)
+            return web.json_response({"ok": True, "how": how})
+        if app.standby or not app.standby_command:
+            return web.json_response({"ok": True, "how": "already_off"})
+        app.journal.write("operator", action="power_off")
+        loop.call_later(0.5, app.restart, app.standby_command)
+        return web.json_response({"ok": True, "how": "restart"})
+
+    async def power_handover(_req: web.Request) -> web.Response:
+        """Ярлык запускает полную программу: пульт в режиме просмотра освобождает порт и выходит."""
+        import os
+
+        if not app.standby:
+            return web.json_response({"error": "звукарь уже запущен"}, status=409)
+
+        def leave() -> None:
+            try:
+                app.stop()
+            finally:
+                os._exit(0)  # код 0: автозапуск не поднимает пульт снова, пока работает звукарь
+
+        asyncio.get_running_loop().call_later(0.2, leave)
+        return web.json_response({"ok": True})
+
     # ---- записи запусков (вкладка «Журнал»): список, просмотр, папка, удаление ----
     def rec_root() -> Path:
         return app.run_dir.parent
@@ -246,6 +283,9 @@ def make_web_app(app: App) -> web.Application:
     web_app.router.add_get("/api/launch", launch_get)
     web_app.router.add_post("/api/launch", launch_post)
     web_app.router.add_get("/ws", ws_handler)
+    web_app.router.add_get("/api/power", power_get)
+    web_app.router.add_post("/api/power", power_post)
+    web_app.router.add_post("/api/power/handover", power_handover)
     web_app.router.add_get("/api/recordings", recordings_list)
     web_app.router.add_get("/rec/{run}/{name}", recording_file)
     web_app.router.add_post("/api/recordings/{run}/{action}", recording_action)

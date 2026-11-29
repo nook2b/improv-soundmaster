@@ -54,6 +54,8 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--null-audio", action="store_true", help="без звуковой карты (проверка интерфейса)")
     r.add_argument("--no-input", action="store_true", help="не открывать вход звука")
     r.add_argument("--no-browser", action="store_true", help="не открывать браузер")
+    r.add_argument("--standby", action="store_true",
+                   help="режим просмотра: только пульт, без звука, камеры, распознавания и «мозга» (запуск — с пульта)")
     input_help = "профиль входа вместо указанного в show.yaml: mac-mic, brio-mic, recorder или путь к YAML"
     r.add_argument("--input", help=input_help)
     r.add_argument("--asr", choices=["mlx", "faster", "off"], help="распознавание (вместо listen.asr в show.yaml)")
@@ -87,6 +89,8 @@ def main(argv: list[str] | None = None) -> int:
     rp.add_argument("--start-seconds", type=float, default=0.0, help="начать с этой секунды записи")
     rp.add_argument("--cuts", help="файл с известными сменами сцены (секунды записи, по одной в строке) — "
                     "проверка «мозга» по настоящим сценам, без ошибок детектора (обычно с --no-video)")
+    au = sub.add_parser("autostart", help="Mac: пульт (режим просмотра) сам запускается при входе в систему")
+    au.add_argument("state", choices=["on", "off", "status"])
     ch = sub.add_parser("check", help="проверить конфигурацию")
     ch.add_argument("--input", help=input_help)
     m = sub.add_parser("make-test-sounds", help="создать тестовые звуки")
@@ -285,6 +289,23 @@ def main(argv: list[str] | None = None) -> int:
               f"ошибок: {len(rep.errors)}")
         return 1 if rep.errors else 0
 
+    if args.cmd == "autostart":
+        from . import autostart
+
+        try:
+            if args.state == "on":
+                print(f"Автозапуск пульта включён ({autostart.enable(Path(args.config))}).")
+                print(f"Пульт: http://{cfg.get('panel', 'host', '127.0.0.1')}:{cfg.get('panel', 'port', 8765)} — "
+                      "добавьте в закладки. Звук, камера и «мозг» — по кнопке «Запустить звукаря».")
+            elif args.state == "off":
+                print("Автозапуск пульта выключен." if autostart.disable() else "Автозапуск и так выключен.")
+            else:
+                print("Автозапуск пульта:", autostart.status())
+        except RuntimeError as e:
+            print(f"Ошибка: {e}")
+            return 1
+        return 0
+
     if args.cmd == "check":
         profile = load_input_profile(resolve_input_profile(cfg, args.input))
         print(profile.describe())
@@ -306,17 +327,21 @@ def main(argv: list[str] | None = None) -> int:
     eff = merge(load_launch(cfg), {"input": args.input, "camera": args.camera, "output": args.output,
                                    "asr": args.asr, "asr_model": args.asr_model, "brain": args.brain,
                                    "music": args.music, "record": args.record})
-    app = App(args.config, null_audio=args.null_audio, no_input=args.no_input, input_profile=eff["input"],
+    app = App(args.config, null_audio=args.null_audio, no_input=args.no_input, input_profile=eff["input"], standby=args.standby,
               overrides={"asr": eff["asr"], "asr_model": eff["asr_model"], "brain": eff["brain"],
                          "camera": eff["camera"], "music": eff["music"], "output": eff["output"], "record": eff["record"],
                          "zoom": args.zoom, "center": args.center})
     app.launch = {k: v for k, v in eff.items() if v}
     app.restart_command = restart_argv(args.config, null_audio=args.null_audio, no_input=args.no_input)
+    app.standby_command = restart_argv(args.config, standby=True)
     host = cfg.get("panel", "host", "127.0.0.1")
     port = int(cfg.get("panel", "port", 8765))
     url = f"http://{host}:{port}"
     print(app.profile.describe())
-    print(f"\nПульт: {url}\nЗапись и журнал: {app.run_dir}\nОстановка: Ctrl+C")
+    if args.standby:
+        print(f"\nПульт (режим просмотра — звук, камера и «мозг» выключены): {url}\nОстановка: Ctrl+C")
+    else:
+        print(f"\nПульт: {url}\nЗапись и журнал: {app.run_dir}\nОстановка: Ctrl+C")
     if not args.no_browser:
         webbrowser.open(url)
     run_panel(app, host, port)

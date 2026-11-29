@@ -66,6 +66,8 @@ python -m soundmaster collect-scenecuts ПЛЕЙЛИСТ [--only-shows] [--limit
 python -m soundmaster label-scenecuts             # разметка роликов в браузере → data/scenecut/labels.json
 python -m soundmaster train-scenecut              # модель «монтажа» → config/scenecut_model.json (нужен scikit-learn)
 python -m soundmaster devices | cameras | check
+python -m soundmaster run --standby               # только пульт (режим просмотра); «Запустить звукаря» — на пульте
+python -m soundmaster autostart on|off|status     # Mac: пульт просмотра сам запускается при входе в систему
 ```
 
 На Mac: `pip install -e ".[files,asr-mac,dev]"`, `brew install ffmpeg yt-dlp`. Ключи — только

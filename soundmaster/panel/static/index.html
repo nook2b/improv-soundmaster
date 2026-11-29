@@ -199,6 +199,11 @@
   .card { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 12px 14px; display: flex; flex-direction: column; gap: 9px; }
   .card h3 { margin: 0; font: 700 11px var(--sans); letter-spacing: .12em; color: var(--muted); text-transform: uppercase; display: flex; gap: 8px; align-items: center; }
   .card h3 .grow { flex: 1; }
+  .standby { flex: none; display: flex; align-items: center; gap: 12px; background: #2a1f0c; border: 1px solid #7a5520; border-radius: 6px;
+    padding: 8px 12px; font-size: 13px; color: #e8d6b0; }
+  .standby b { color: var(--amb2); letter-spacing: .12em; font-size: 12px; }
+  .standby .grow { flex: 1; }
+  .standby .k { min-height: 36px; font-size: 13px; padding: 4px 16px; }
   .reclist { display: grid; gap: 6px; max-height: 340px; overflow: auto; }
   .rec { background: var(--panel2); border: 1px solid var(--line); border-radius: 5px; padding: 7px 9px; display: grid; gap: 5px; }
   .rec.cur { border-color: var(--red); }
@@ -272,6 +277,11 @@
       <span class="led bad" id="ledConn"><i></i><span>НЕТ СВЯЗИ</span></span>
     </div>
   </header>
+  <!-- Режим просмотра: пульт без звука, камеры и «мозга» -->
+  <div class="standby" id="standbyBar" hidden>
+    <b>РЕЖИМ ПРОСМОТРА</b><span id="standbyText">звук, камера, распознавание и «мозг» выключены — можно смотреть пульт и настраивать площадку</span>
+    <span class="grow"></span><button class="k amb" id="powerOn">▶ Запустить звукаря</button>
+  </div>
 
   <!-- ===== Шоу ===== -->
   <section class="page" id="tab-show">
@@ -436,6 +446,7 @@
             <label>Запись <select id="lRecord"></select></label>
           </div>
           <div class="row"><button class="k amb" id="lApply" style="flex:1">Сохранить и перезапустить</button></div>
+          <div class="row"><button class="k dark" id="powerOff" style="flex:1" title="Выключить звук, камеру, распознавание и «мозг»; пульт остаётся открытым">Выключить звукаря — оставить пульт</button></div>
           <span id="lNote" class="help"></span>
           <span class="help" id="lFound"></span>
           <span class="help">Выбор запоминается: в следующий раз программа запустится с ним сама. При перезапуске запись этого запуска закрывается, начинается новая; пульт переподключится сам через несколько секунд.</span>
@@ -616,6 +627,22 @@ async function loadRecordings() {
   }
 }
 $("recRefresh").onclick = loadRecordings;
+
+// ---- режим просмотра: запустить всё / выключить всё, оставив пульт ----
+async function power(on) {
+  if (!on && !confirm("Выключить звук, камеру, распознавание и «мозг»? Пульт останется открытым в режиме просмотра.")) return;
+  setText($("standbyText"), on ? "запускаю…" : "");
+  try {
+    const r = await fetch("/api/power", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ on }) });
+    const d = await r.json();
+    if (on) setText($("standbyText"), d.how === "terminal"
+      ? "открываю Терминал со звукарём — пульт переподключится сам через несколько секунд"
+      : "запускаю камеру, звук и модель — пульт переподключится сам");
+    else toast("Выключаю — пульт переподключится в режиме просмотра");
+  } catch (e) { toast("программа не отвечает"); }
+}
+$("powerOn").onclick = () => power(true);
+$("powerOff").onclick = () => power(false);
 $("recClose").onclick = () => { $("recVideo").pause(); $("recAudio").pause(); $("recPlayer").hidden = true; };
 document.querySelectorAll(".tab").forEach(b => b.onclick = () => showTab(b.dataset.tab));
 
@@ -708,6 +735,9 @@ function render(s) {
   const O = s.output;
   led("ledOut", O.render_errors ? "bad" : (O.xruns ? "warn" : "ok"), `ВЫХОД ${Math.round(O.latency_ms)} мс` + (O.xruns ? ` · сбоев ${O.xruns}` : ""),
     `задержка ${O.latency_ms} мс · срабатываний лимитера ${O.limited_blocks} · сбоев ${O.xruns}`);
+  $("standbyBar").hidden = !s.standby;
+  $("cam").style.visibility = (s.listen || {}).camera ? "" : "hidden";  // без камеры — не битая картинка
+  $("powerOff").hidden = !!s.standby;
   recOn = !!s.recording;
   if (!recBusy) led("ledRec", s.recording ? "rec" : "", s.recording ? "● ЗАПИСЬ" : "БЕЗ ЗАПИСИ",
     (s.recording ? "Пишется в " + s.recording + ". Клик — остановить запись" : "Звук и камера не пишутся. Клик — включить запись")

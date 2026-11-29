@@ -392,3 +392,65 @@ def test_recordings_list_play_and_delete(tmp_path):
             assert r.status == 200 and not old.exists()
 
     _asyncio.run(go())
+
+
+def test_standby_panel_only_and_power_buttons(tmp_path, monkeypatch):
+    """Режим просмотра: пульт без звука, камеры, «мозга» и записи; «Запустить звукаря» — перезапуск в полный режим."""
+    import asyncio as _asyncio
+
+    import yaml as _yaml
+    from aiohttp.test_utils import TestClient, TestServer
+
+    from soundmaster.panel.server import make_web_app
+
+    import shutil as _shutil
+
+    _shutil.rmtree(make_app(tmp_path).run_dir)  # make_app готовит show.yaml и реестр; его папка записи не нужна
+    cfg = _yaml.safe_load((tmp_path / "show.yaml").read_text(encoding="utf-8"))
+    cfg["video"]["enabled"] = True
+    cfg["brain"]["provider"] = "openai"
+    (tmp_path / "show.yaml").write_text(_yaml.safe_dump(cfg, allow_unicode=True), encoding="utf-8")
+    monkeypatch.delenv("SOUNDMASTER_AGENT", raising=False)
+    app = App(tmp_path / "show.yaml", standby=True)
+    assert app.standby and app.camera is None and app.scheduler is None and app.recorder is None
+    assert not app.run_dir.exists()  # в режиме просмотра папка записи не создаётся
+    restarts = []
+    app.restart = lambda cmd=None: restarts.append(cmd)
+    app.restart_command = ["python", "-m", "soundmaster", "run", "--no-browser"]
+
+    async def go():
+        async with TestClient(TestServer(make_web_app(app))) as cl:
+            assert await (await cl.get("/api/power")).json() == {"standby": True, "agent": False}
+            assert app.status()["standby"] is True
+            r = await (await cl.post("/api/power", json={"on": True})).json()
+            assert r["how"] == "restart"
+            await _asyncio.sleep(0.7)
+            assert restarts == [app.restart_command]
+
+    _asyncio.run(go())
+
+
+def test_handover_refused_when_full_program_runs(tmp_path):
+    import asyncio as _asyncio
+
+    from aiohttp.test_utils import TestClient, TestServer
+
+    from soundmaster.panel.server import make_web_app
+
+    app = make_app(tmp_path)
+
+    async def go():
+        async with TestClient(TestServer(make_web_app(app))) as cl:
+            assert (await cl.post("/api/power/handover")).status == 409  # полный звукарь не уходит по просьбе ярлыка
+
+    _asyncio.run(go())
+
+
+def test_autostart_plist_runs_standby_panel(tmp_path):
+    from soundmaster import autostart
+
+    d = autostart.build_plist(tmp_path / "show.yaml", python="/venv/bin/python")
+    assert d["ProgramArguments"][:3] == ["/venv/bin/python", "-m", "soundmaster"]
+    assert "--standby" in d["ProgramArguments"] and "--no-browser" in d["ProgramArguments"]
+    assert d["EnvironmentVariables"]["SOUNDMASTER_AGENT"] == "1" and d["RunAtLoad"]
+    assert d["KeepAlive"] == {"SuccessfulExit": False}  # ушёл сам (звукарь запущен) — не поднимать
