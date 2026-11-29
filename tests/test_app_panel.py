@@ -341,3 +341,19 @@ def test_stage_bounds_from_panel_and_camera_view_in_journal(tmp_path, monkeypatc
     start = next(r for r in rows if r.get("action") == "camera_view" and r["kind"] == "system")
     assert start["zoom"] == 1.5 and start["center"] == [0.4, 0.5] and start["stage"]["left"] == [0.1, 0.2]
     assert any(r.get("action") == "stage_bounds" for r in rows)
+
+
+def test_recording_button_toggles_live(tmp_path):
+    """«Запись» в шапке пульта: выключить и включить на ходу — статус и журнал."""
+    app = make_app(tmp_path)
+    app.start()
+    try:
+        assert app.status()["recording"]
+        app.set_recording(False)
+        assert app.status()["recording"] is None and app.recorder.paused
+        app.set_recording(True)
+        assert app.status()["recording"]
+        acts = [r.get("enabled") for r in app.journal.records if r.get("action") == "recording"]
+        assert acts == [False, True]
+    finally:
+        app.stop()

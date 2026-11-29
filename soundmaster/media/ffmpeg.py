@@ -258,6 +258,7 @@ class CameraReader:
         # пишет о пропущенных кадрах) и ffmpeg встаёт.
         self._stderr_tail: deque[str] = deque(maxlen=300)  # с запасом: список режимов камеры длинный
         self._stopping = False
+        self._swap = False  # запись включили/выключили на ходу: ffmpeg перезапускается, кадры идут дальше
 
     def start(self) -> None:
         self._spawn()
@@ -296,6 +297,13 @@ class CameraReader:
                 if self._err_thread:
                     self._err_thread.join(timeout=1.0)  # дочитать последние строки ffmpeg
                 lines = list(self._stderr_tail)
+                if self._stopping:
+                    return  # остановили сами — это не сбой
+                if self._swap:
+                    self._swap = False
+                    self._proc.wait()
+                    self._spawn()
+                    continue
                 if frames == 0 and not retried and not self._stopping:
                     # macOS: камера принимает только свои режимы (Brio — «30.000030», не «30») → берём из списка
                     mode = pick_camera_mode(lines, self.capture_size, self.capture_fps)
@@ -326,16 +334,33 @@ class CameraReader:
         self.zoom = min(3.0, max(1.0, float(zoom)))
         self.center = (min(1.0, max(0.0, float(cx))), min(1.0, max(0.0, float(cy))))
 
+    def set_record(self, path: Path | None) -> None:
+        """Включить запись в файл path или выключить (None) на ходу: ffmpeg закрывает прежний файл и
+        перезапускается с новыми настройками (кадров нет ~1 с), анализ продолжается."""
+        if path == self.record:
+            return
+        old = self._proc
+        self.record = path
+        if path is None:
+            self.t_record_start = None
+        if old is None or old.poll() is not None:
+            return
+        self._swap = True
+        self._close_proc(old)
+
+    def _close_proc(self, proc: subprocess.Popen, timeout: float = 5.0) -> None:
+        if proc.poll() is None and proc.stdin:
+            try:  # «q» — ffmpeg сам закроет файл записи
+                proc.stdin.write(b"q")
+                proc.stdin.flush()
+                proc.wait(timeout=timeout)
+            except (OSError, subprocess.TimeoutExpired):
+                pass
+        if proc.poll() is None:
+            proc.kill()
+        proc.wait()
+
     def stop(self) -> None:
         self._stopping = True
         if self._proc:
-            if self.record is not None and self._proc.poll() is None and self._proc.stdin:
-                try:  # «q» — ffmpeg сам закроет файл записи
-                    self._proc.stdin.write(b"q")
-                    self._proc.stdin.flush()
-                    self._proc.wait(timeout=5)
-                except (OSError, subprocess.TimeoutExpired):
-                    pass
-            if self._proc.poll() is None:
-                self._proc.kill()
-            self._proc.wait()
+            self._close_proc(self._proc)

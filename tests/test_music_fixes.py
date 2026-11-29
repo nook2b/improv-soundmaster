@@ -49,6 +49,30 @@ def test_track_survives_write_error_and_close_does_not_hang(tmp_path, monkeypatc
     assert any(r["kind"] == "track_error" for r in journal.records)
 
 
+
+def test_recording_pause_and_resume_makes_new_file(tmp_path):
+    """Кнопка «Запись»: на паузе ничего не пишется, после паузы — новый файл со своим временем начала в журнале."""
+    from soundmaster.audio.recording import Recorder
+
+    journal = Journal(None, FakeClock(0.0))
+    rec = Recorder(tmp_path, journal, paused=True)  # запись выключена при запуске
+    tr = rec.track("input", 1, SR)
+    block = np.zeros((SR // 10, 1), np.float32)
+    tr.push(block, 0.0)
+    rec.set_paused(False)
+    for i in range(3):
+        tr.push(block, 1.0 + i * 0.1)
+    rec.set_paused(True)
+    tr.push(block, 5.0)  # на паузе — не пишется
+    rec.set_paused(False)
+    tr.push(block, 9.0)
+    rec.close()
+    starts = [(r["file"], r["t_first_sample"]) for r in journal.records if r["kind"] == "track_start"]
+    assert starts == [("input.wav", 1.0), ("input_2.wav", 9.0)]
+    ends = {r["file"]: r["frames"] for r in journal.records if r["kind"] == "track_end"}
+    assert ends == {"input.wav": 3 * SR // 10, "input_2.wav": SR // 10}
+    assert (tmp_path / "input.wav").exists() and (tmp_path / "input_2.wav").exists()
+
 def test_track_close_with_stuck_writer_returns(tmp_path, monkeypatch):
     from soundmaster.audio import recording
 

@@ -169,7 +169,10 @@ class App:
         self.run_dir.mkdir(parents=True, exist_ok=True)
         self.journal = Journal(self.run_dir / "journal.jsonl", self.clock,
                                base={"show_id": self.show_id})
-        self.recorder = Recorder(self.run_dir, self.journal) if rec_enabled else None
+        # запись есть всегда, но может стоять на паузе: выключить и включить можно на ходу (кнопка «Запись»)
+        self.recorder = Recorder(self.run_dir, self.journal, paused=not rec_enabled)
+        self.camera_record_on = True  # писать ли камеру, когда запись включена (video.record)
+        self._camera_segment = 0
 
         sr = int(self.cfg.get("output", "sample_rate", 48000))
         self.mixer = Mixer(sample_rate=sr)
@@ -259,11 +262,40 @@ class App:
                                        zoom=float(view["zoom"]),
                                        center=(float(view["center"][0]), float(view["center"][1])),
                                        pass_full=True,  # вырезки людей для узнавания — из полного кадра
-                                       record=(self.run_dir / "camera.mkv"
-                                               if self.recorder and vcfg.get("record", True) else None))
+                                       record=None)
+            self.camera_record_on = bool(vcfg.get("record", True))
+            if self.recording:
+                self.camera.record = self._next_camera_file()
             if isinstance(scenecut, PeopleCutDetector):
                 cam = self.camera
                 scenecut.view = lambda: (cam.zoom, cam.center[0], cam.center[1])  # граница сцены — во всём кадре
+
+    @property
+    def recording(self) -> bool:
+        return self.recorder is not None and not self.recorder.paused
+
+    def _next_camera_file(self) -> Path | None:
+        if not self.camera_record_on:
+            return None
+        self._camera_segment += 1
+        n = self._camera_segment
+        return self.run_dir / ("camera.mkv" if n == 1 else f"camera_{n}.mkv")
+
+    def set_recording(self, on: bool) -> None:
+        """Кнопка «Запись» на пульте: звук и камера пишутся или нет — сразу, без перезапуска. Журнал ведётся
+        всегда. После паузы — новые файлы (input_2.wav, camera_2.mkv), их начало — в журнале.
+        Камера перезапускается (~1 с без кадров) — вызывать не из asyncio-цикла (to_thread)."""
+        if self.recorder is None or on == self.recording:
+            return
+        self.recorder.set_paused(not on)
+        if self.camera is not None:
+            try:
+                self.camera.set_record(self._next_camera_file() if on else None)
+            except Exception as e:  # noqa: BLE001 — звук пишется/не пишется в любом случае
+                self.camera.error = f"запись камеры: {type(e).__name__}: {e}"
+        self.journal.write("operator", action="recording", enabled=on)
+        if on and self.camera is not None and self.camera.record is not None:
+            self.journal.write("camera_record", file=self.camera.record.name, t=self.camera.t_record_start)
 
     def attach_loop(self, loop) -> list:
         """Запуск слуха внутри asyncio-цикла пульта. Возвращает фоновые задачи."""
@@ -438,7 +470,7 @@ class App:
         s["output"] = {"xruns": self.output.xruns, "limited_blocks": self.mixer.limited_blocks,
                        "latency_ms": round(1000 * float(getattr(self.output, "output_latency", 0.0)), 1),
                        "render_errors": errors, "peaks": self.mixer.take_peaks()}
-        s["recording"] = str(self.run_dir) if self.recorder else None
+        s["recording"] = str(self.run_dir) if self.recording else None
         s["listen"] = {
             "enabled": self.listener is not None,
             "asr": self.listener.asr_worker.asr.name if self.listener and self.listener.asr_worker else None,

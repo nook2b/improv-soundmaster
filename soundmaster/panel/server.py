@@ -109,7 +109,7 @@ def make_web_app(app: App) -> web.Application:
 
         opts = await asyncio.to_thread(options, app.cfg)
         return web.json_response({"options": opts, "current": app.launch, "saved": load_launch(app.cfg),
-                                  "can_restart": bool(app.restart_command), "recording": app.recorder is not None})
+                                  "can_restart": bool(app.restart_command), "recording": app.recording})
 
     async def launch_post(req: web.Request) -> web.Response:
         """Сохранить выбор с пульта и (по желанию) перезапуститься с ним."""
@@ -135,7 +135,14 @@ def make_web_app(app: App) -> web.Application:
                 if m.type != WSMsgType.TEXT:
                     continue
                 try:
-                    reply = handle_command(app, json.loads(m.data))
+                    msg = json.loads(m.data)
+                    if msg.get("cmd") == "recording":
+                        # запись вкл/выкл: камера перезапускается (до ~5 с) — не в цикле пульта
+                        on = bool(msg.get("enabled"))
+                        await asyncio.to_thread(app.set_recording, on)
+                        reply = {"result": "recording_on" if app.recording else "recording_off"}
+                    else:
+                        reply = handle_command(app, msg)
                 except Exception as e:  # noqa: BLE001 — ошибку показать на пульте, сервер не ронять
                     reply = {"error": f"{type(e).__name__}: {e}"}
                 if reply:

@@ -42,6 +42,9 @@
   .clock .hint { font: 500 12px var(--sans); color: var(--lcdmuted); max-width: 260px; overflow: hidden; text-overflow: ellipsis; }
   .leds { display: flex; gap: 12px; flex-wrap: wrap; }
   .led { display: flex; align-items: center; gap: 6px; font: 600 11px var(--sans); color: #d1d8de; white-space: nowrap; cursor: default; }
+  .ledbtn { background: none; border: 1px solid var(--line2); border-radius: 4px; padding: 3px 8px; cursor: pointer; }
+  .ledbtn:hover { border-color: #8a939c; background: #232930; }
+  .ledbtn:disabled { opacity: .6; cursor: wait; }
   .led i { width: 8px; height: 8px; border-radius: 50%; background: #4a5058; flex: none; }
   .led.ok i { background: var(--grn); box-shadow: 0 0 6px var(--grn); }
   .led.warn i { background: var(--amb); box-shadow: 0 0 6px var(--amb); }
@@ -251,7 +254,7 @@
       <span class="led" id="ledBrain"><i></i><span>МОДЕЛЬ</span></span>
       <span class="led" id="ledIn"><i></i><span>ВХОД</span></span>
       <span class="led" id="ledOut"><i></i><span>ВЫХОД</span></span>
-      <span class="led" id="ledRec"><i></i><span>ЗАПИСЬ</span></span>
+      <button class="led ledbtn" id="ledRec" title="Клик — остановить или включить запись звука и камеры"><i></i><span>ЗАПИСЬ</span></button>
       <span class="led bad" id="ledConn"><i></i><span>НЕТ СВЯЗИ</span></span>
     </div>
   </header>
@@ -487,6 +490,16 @@ function splitMusic(label, state) {
 }
 
 const QUIET = new Set(["camera_view", "stage_bounds"]);  // ползунки — не засоряют журнал
+// «Запись» в шапке: клик — остановить / включить запись звука и камеры сразу, без перезапуска
+let recOn = false, recBusy = false;
+$("ledRec").addEventListener("click", () => {
+  if (recBusy) return;
+  if (recOn && !confirm("Остановить запись звука и камеры? Журнал событий продолжит писаться.")) return;
+  recBusy = true; $("ledRec").disabled = true;
+  led("ledRec", "warn", recOn ? "ОСТАНАВЛИВАЮ…" : "ВКЛЮЧАЮ…", "");
+  send({ cmd: "recording", enabled: !recOn });
+  setTimeout(() => { recBusy = false; $("ledRec").disabled = false; }, 2500);
+});
 function send(obj) {
   if (!(ws && ws.readyState === 1)) { toast("Нет связи с программой — команда не ушла"); return; }
   ws.send(JSON.stringify(obj));
@@ -513,7 +526,7 @@ function key(label, hotkey, cls) {
   b.innerHTML = esc(label) + (hotkey ? `<span class="hk">${esc(hotkey.toUpperCase())}</span>` : "");
   return b;
 }
-function led(id, cls, text, title) { const el = $(id); el.className = "led " + (cls || ""); setText(el.querySelector("span"), text); el.title = title || ""; }
+function led(id, cls, text, title) { const el = $(id); el.className = "led " + (el.classList.contains("ledbtn") ? "ledbtn " : "") + (cls || ""); setText(el.querySelector("span"), text); el.title = title || ""; }
 
 // ---- вкладки ----
 let tab = "show";
@@ -614,7 +627,10 @@ function render(s) {
   const O = s.output;
   led("ledOut", O.render_errors ? "bad" : (O.xruns ? "warn" : "ok"), `ВЫХОД ${Math.round(O.latency_ms)} мс` + (O.xruns ? ` · сбоев ${O.xruns}` : ""),
     `задержка ${O.latency_ms} мс · срабатываний лимитера ${O.limited_blocks} · сбоев ${O.xruns}`);
-  led("ledRec", s.recording ? "rec" : "", s.recording ? "ЗАПИСЬ" : "БЕЗ ЗАПИСИ", s.recording || "запись выключена");
+  recOn = !!s.recording;
+  if (!recBusy) led("ledRec", s.recording ? "rec" : "", s.recording ? "● ЗАПИСЬ" : "БЕЗ ЗАПИСИ",
+    (s.recording ? "Пишется в " + s.recording + ". Клик — остановить запись" : "Звук и камера не пишутся. Клик — включить запись")
+      + " (журнал событий ведётся всегда)");
 
   // ---- Эфир ----
   const cur = M.active.music, amb = M.active.ambience;

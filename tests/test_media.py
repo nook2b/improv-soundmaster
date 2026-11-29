@@ -393,3 +393,39 @@ def test_camera_name_without_uid_tail(monkeypatch):
             "[AVFoundation indev @ 0x1] [2] Capture screen 0\n"
             "[AVFoundation indev @ 0x1] AVFoundation audio devices:\n")
     assert launch.parse_cameras(text) == ["FaceTime HD Camera", "Logitech BRIO"]
+
+
+def test_camera_record_toggled_live_keeps_frames(monkeypatch, tmp_path):
+    """Запись камеры выключают и включают на ходу: ffmpeg перезапускается, кадры для анализа идут дальше."""
+    import sys as _sys
+    import time as _time
+
+    from soundmaster.media import ffmpeg as ff
+
+    w, h = 8, 6
+    frame = w * ff.ZOOM_RES * h * ff.ZOOM_RES * 3
+    calls = []
+    real_popen = ff.subprocess.Popen
+
+    def popen(cmd, **k):
+        calls.append(cmd)
+        script = (f"import sys,time\nfor _ in range(200):\n    sys.stdout.buffer.write(bytes({frame}))\n"
+                  "    sys.stdout.flush()\n    time.sleep(0.01)\n")
+        return real_popen([_sys.executable, "-c", script], **k)
+
+    monkeypatch.setattr(ff.subprocess, "Popen", popen)
+    monkeypatch.setattr(ff, "ffmpeg_bin", lambda name="ffmpeg": name)
+    monkeypatch.setattr(ff, "camera_input_args", lambda cam, size, fps: [])
+    got = []
+    cam = ff.CameraReader("BRIO", 5, w, h, lambda t, rgb: got.append(1), FakeClock(0), record=tmp_path / "camera.mkv")
+    cam.start()
+    _time.sleep(0.3)
+    cam.set_record(None)  # выключили запись
+    _time.sleep(0.3)
+    n = len(got)
+    cam.set_record(tmp_path / "camera_2.mkv")  # снова включили — в новый файл
+    _time.sleep(0.3)
+    cam.stop()
+    assert len(calls) == 3 and str(tmp_path / "camera.mkv") in calls[0]
+    assert all("camera" not in str(a) for a in calls[1]) and str(tmp_path / "camera_2.mkv") in calls[2]
+    assert len(got) > n > 0 and cam.error is None

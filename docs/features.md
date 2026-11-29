@@ -110,7 +110,9 @@ scene_cut_mode, set_mode, stage_bounds, stop_ai, stop_all, stop_channel, stop_ef
   `brio-mic`, `mac-mic`, `lavaliers-interface`, `mixer-aux`. Новая техника — новый профиль, код не меняется.
   С рекордером (слышит и колонки) автозапуск эффектов закрыт кодом (`no_clean_actor_feed`).
 - **Запись** (`audio/recording.py`): вход и выход на общих часах → `recordings/<дата-время>/` вместе с
-  `journal.jsonl` и `camera.mkv`. Выключается на пульте («Запуск и устройства» → Запись) или `run --record off`:
+  `journal.jsonl` и `camera.mkv`. Выключается и включается **на ходу кликом по «ЗАПИСЬ» в шапке пульта** (без перезапуска; после паузы —
+  новые файлы `input_2.wav`, `camera_2.mkv`, их начало в журнале); с чего начинать — «Запуск и устройства» → Запись
+  или `run --record off`:
   звук и камера не пишутся, журнал событий (без голосов) — всегда. `recordings/` и `sounds/` в git не попадают.
 
 ---
